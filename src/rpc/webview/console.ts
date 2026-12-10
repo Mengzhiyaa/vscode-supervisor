@@ -94,6 +94,26 @@ export interface ConsoleThemeData {
     fileIconThemeSettingsId?: string;
 }
 
+export interface ConsoleEditorSettings {
+    quickSuggestions: boolean | 'on' | 'inline' | 'off' | 'offWhenInlineCompletions' | ConsoleQuickSuggestions;
+    quickSuggestionsDelay: number;
+    quickSuggestionsMinimumLength?: number;
+    suggestOnTriggerCharacters: boolean;
+    acceptSuggestionOnEnter: 'on' | 'smart' | 'off';
+    tabCompletion: 'on' | 'off' | 'onlySnippets';
+    tabFocusMode: boolean;
+    tabSuggest?: 'on' | 'off';
+    hover: { enabled?: 'on' | 'off' | 'onKeyboardModifier'; delay?: number; sticky?: boolean; hidingDelay?: number; above?: boolean };
+    parameterHints: { enabled: boolean; cycle: boolean };
+    suggest: { insertMode?: 'insert' | 'replace'; selectionMode?: 'always' | 'never' | 'whenTriggerCharacter' | 'whenQuickSuggestion'; showInlineDetails?: boolean; fitWidthToDetails?: boolean; showStatusBar?: boolean };
+}
+
+export interface ConsoleQuickSuggestions {
+    other?: boolean | 'on' | 'inline' | 'off' | 'offWhenInlineCompletions';
+    comments?: boolean | 'on' | 'inline' | 'off' | 'offWhenInlineCompletions';
+    strings?: boolean | 'on' | 'inline' | 'off' | 'offWhenInlineCompletions';
+}
+
 export interface ConsoleSettings {
     scrollbackSize: number;
     fontFamily: string;
@@ -106,6 +126,7 @@ export interface ConsoleSettings {
     showResourceMonitor: boolean;
     promptWhenIncomplete: boolean;
     sashSize: number;
+    editorOptions?: ConsoleEditorSettings;
 }
 
 export interface SerializedRuntimeItemPayload {

@@ -169,5 +169,7 @@ export const CoreConfigurationKeys = {
     consoleScrollbackSize: 'supervisor.console.scrollbackSize',
     consoleShowResourceMonitor: 'supervisor.console.showResourceMonitor',
     consolePromptWhenIncomplete: 'supervisor.console.promptWhenIncomplete',
+    consoleQuickSuggestionsMinimumLength: 'supervisor.console.quickSuggestionsMinimumLength',
+    consoleTabSuggest: 'supervisor.console.tabSuggest',
     consoleEnableTrace: 'supervisor.console.enableTrace',
 } as const;

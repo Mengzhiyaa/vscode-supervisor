@@ -3647,10 +3647,7 @@ export class PositronConsoleInstance implements IPositronConsoleInstance {
             return;
         }
         if (state === RuntimeState.Idle) {
-            if (
-                this._runtimeLifecycleBusy ||
-                this._state === PositronConsoleState.Interrupting
-            ) {
+            if (this._runtimeLifecycleBusy || this._state === PositronConsoleState.Interrupting) {
                 this._runtimeLifecycleBusy = false;
                 if (this._state !== PositronConsoleState.Ready) {
                     this.setState(PositronConsoleState.Ready);
