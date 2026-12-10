@@ -1373,6 +1373,19 @@
           "default": true,
           "description": "Check whether Console input is complete before submitting it for execution."
         },
+        "supervisor.console.quickSuggestionsMinimumLength": {
+          "type": "integer",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 10,
+          "description": "%supervisor.console.quickSuggestionsMinimumLength.description%"
+        },
+        "supervisor.console.tabSuggest": {
+          "type": "string",
+          "enum": ["on", "off"],
+          "default": "on",
+          "description": "%supervisor.console.tabSuggest.description%"
+        },
         "supervisor.console.showNotebookConsoles": {
           "type": "boolean",
           "default": false,

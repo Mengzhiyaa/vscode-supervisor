@@ -79,6 +79,34 @@ export function hoverContents(value: Lsp.Hover['contents']): monaco.IMarkdownStr
     });
 }
 
+export function stripMarkdownCodeFences(text: string): string {
+    return text
+        .trim()
+        .replace(/^```\w*\r?\n?/gm, '')
+        .replace(/```$/gm, '')
+        .trim();
+}
+
+export function signatureHelp(value: Lsp.SignatureHelp): monaco.languages.SignatureHelp {
+    return {
+        signatures: value.signatures.map((signature) => ({
+            ...signature,
+            // Monaco uses -1 to leave every parameter unhighlighted.
+            activeParameter: signature.activeParameter === null ? -1 : signature.activeParameter,
+            documentation: signature.documentation ? markdown(signature.documentation) : undefined,
+            parameters:
+                signature.parameters?.map((parameter) => ({
+                    ...parameter,
+                    documentation: parameter.documentation
+                        ? markdown(parameter.documentation)
+                        : undefined,
+                })) ?? [],
+        })),
+        activeSignature: value.activeSignature ?? 0,
+        activeParameter: value.activeParameter === null ? -1 : (value.activeParameter ?? 0),
+    };
+}
+
 const completionKinds = [
     monaco.languages.CompletionItemKind.Text,
     monaco.languages.CompletionItemKind.Method,
@@ -110,6 +138,7 @@ const completionKinds = [
 export interface LspCompletion extends monaco.languages.CompletionItem {
     lspItem: Lsp.CompletionItem;
     version: number;
+    isCurrent?: () => boolean;
 }
 
 export function completion(

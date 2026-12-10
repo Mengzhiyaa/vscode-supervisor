@@ -67,7 +67,7 @@ README 提供产品概览，但旧 API 示例不能覆盖 `src/api.ts`、`getApi
 `test:unit:ext` 和 `npm test` 已包含测试编译及完整 build，不必先重复执行。
 `npm run compile` 仅打包 Host；`npm run build` 不做 Host TypeScript 类型检查，不能替代 `compile-tests`。
 扩展单元测试也在 VS Code/Electron 内运行；Webview Playwright 使用模拟 Host，不证明真实内核集成通过。
-本仓库没有统一 formatter 命令；遵循附近代码，不引入 Positron 的全仓格式清理。
+格式化使用 `npm run format`，只检查使用 `npm run format:check`；规则见 `.prettierrc.json`，生成文件由 `.prettierignore` 排除。局部改动优先只格式化涉及的文件，不引入 Positron 的全仓格式清理。
 
 ## 完成标准与自主决策
 

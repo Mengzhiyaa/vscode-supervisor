@@ -325,7 +325,7 @@ export interface ILanguageConsoleLspConfiguration {
     readonly settings?: Readonly<Record<string, unknown>>;
     /** Vetted server commands; never interpreted as VS Code commands. */
     readonly allowedCommands?: readonly string[];
-    /** Use runtime completion when the Console server returns no suggestions. Defaults to true. */
+    /** Enable runtime completion when the Console LSP has no completion provider. Defaults to true. */
     readonly kernelCompletionFallback?: boolean;
 }
 

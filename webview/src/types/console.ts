@@ -7,8 +7,8 @@
  */
 
 import type { ConsoleState } from '@shared/runtime';
+export type { ConsoleSettings } from '../../../src/rpc/webview/console';
 export type {
-    ConsoleSettings,
     ConsoleState,
     RuntimeStartupPhaseValue as RuntimeStartupPhase,
 } from '@shared/runtime';

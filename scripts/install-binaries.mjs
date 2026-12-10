@@ -168,13 +168,39 @@ function download(url, destination) {
     });
 }
 
+function extractWindowsZip(zipPath, destination, runPowerShell = execFileSync) {
+    const archive = zipPath.replaceAll("'", "''");
+    const directory = destination.replaceAll("'", "''");
+    // Let Windows PowerShell build its own module path when Node was launched by pwsh.
+    const env = Object.fromEntries(
+        Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PSMODULEPATH'),
+    );
+    try {
+        runPowerShell(
+            'powershell.exe',
+            [
+                '-NoProfile',
+                '-NonInteractive',
+                '-Command',
+                `Expand-Archive -LiteralPath '${archive}' -DestinationPath '${directory}' ` +
+                    '-Force -Verbose -ErrorAction Stop',
+            ],
+            { env, stdio: ['ignore', 'inherit', 'inherit'] },
+        );
+    } finally {
+        try {
+            const entries = fs.readdirSync(destination, { recursive: true }).sort();
+            console.log(`Extracted entries in ${destination}\n  ${entries.join('\n  ') || '(empty)'}`);
+        } catch (error) {
+            console.error(`Could not list extracted entries in ${destination}`, error);
+        }
+    }
+}
+
 function extractZip(zipPath, destination) {
     fs.mkdirSync(destination, { recursive: true });
     if (process.platform === 'win32') {
-        execSync(
-            `powershell -NoProfile -Command "Expand-Archive -Path '${zipPath}' -DestinationPath '${destination}' -Force"`,
-            { stdio: 'pipe' },
-        );
+        extractWindowsZip(zipPath, destination);
         return;
     }
 
@@ -299,6 +325,7 @@ export {
     canExecuteTargetPlatform,
     detectHostPlatform,
     detectPlatform,
+    extractWindowsZip,
     normalizeArch,
     normalizeOs,
     normalizePlatform,

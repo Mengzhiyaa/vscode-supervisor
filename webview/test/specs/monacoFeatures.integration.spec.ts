@@ -84,7 +84,7 @@ test('Console submits consecutive typed expressions with Enter using default edi
 });
 
 for (const suggestions of ['hidden', 'loading', 'empty', 'unfocused', 'enter-disabled'] as const) {
-    test(`Console submits complete code with Enter when suggestions are ${suggestions}`, async ({
+    test(`Console submits with Enter only once suggestions are hidden (${suggestions})`, async ({
         page,
     }) => {
         const backend = await openConsole(page);
@@ -102,7 +102,7 @@ for (const suggestions of ['hidden', 'loading', 'empty', 'unfocused', 'enter-dis
                 workingDirectory: '/workspace',
             },
         });
-        const code = suggestions === 'hidden' ? '1 + 1' : 'pi';
+        const code = suggestions === 'hidden' ? '1 + 1' : 'pi_value';
         await page.evaluate(
             ({ suggestions, code }) => {
                 const monaco = (globalThis as typeof globalThis & { monaco: typeof Monaco }).monaco;
@@ -121,7 +121,7 @@ for (const suggestions of ['hidden', 'loading', 'empty', 'unfocused', 'enter-dis
                     {
                         provideCompletionItems: async (_model, position, _context, token) => {
                             if (suggestions === 'loading') {
-                                // Keep the actual provider pending until Console dismisses it.
+                                // Keep the actual provider pending until Monaco cancels it.
                                 await new Promise<void>((resolve) => {
                                     token.onCancellationRequested(() => resolve());
                                 });
@@ -133,9 +133,9 @@ for (const suggestions of ['hidden', 'loading', 'empty', 'unfocused', 'enter-dis
                             return {
                                 suggestions: [
                                     {
-                                        label: 'pi_completion',
+                                        label: 'pi_value_completion',
                                         kind: monaco.languages.CompletionItemKind.Constant,
-                                        insertText: 'pi_completion',
+                                        insertText: 'pi_value_completion',
                                         range: new monaco.Range(
                                             position.lineNumber,
                                             1,
@@ -172,19 +172,28 @@ for (const suggestions of ['hidden', 'loading', 'empty', 'unfocused', 'enter-dis
                     suggestions === 'loading' ? 'Loading...' : 'No suggestions.',
                 );
             } else {
-                await expect(widget.getByText('pi_completion', { exact: true })).toBeVisible();
+                await expect(widget.getByText('pi_value_completion', { exact: true })).toBeVisible();
             }
             await expect(widget.locator('.monaco-list-row.focused')).toHaveCount(
                 suggestions === 'enter-disabled' ? 1 : 0,
             );
         }
 
-        // Exercise native keyboard dispatch, not the Console action directly.
+        let submittedCode = code;
+        if (suggestions !== 'hidden') {
+            await page.keyboard.press('Enter');
+            submittedCode += '\n';
+            await expect.poll(() => readConsoleInput(page)).toBe(submittedCode);
+            expect(backend.requestCount(ConsoleMethods.submitCode)).toBe(0);
+            await page.keyboard.press('Escape');
+            await expect(widget).not.toBeVisible();
+        }
+
         await page.keyboard.press('Enter');
         await expect.poll(() => backend.requestCount(ConsoleMethods.submitCode)).toBe(1);
         expect(backend.requests(ConsoleMethods.submitCode)[0].params).toEqual({
             sessionId: 'session-1',
-            code,
+            code: submittedCode,
             checkCompleteness: true,
         });
         await expect.poll(() => readConsoleInput(page)).toBe('');
@@ -210,7 +219,7 @@ for (const suggestions of ['hidden', 'loading', 'empty', 'unfocused', 'enter-dis
                                 state: 'completed',
                                 inputPrompt: '> ',
                                 continuationPrompt: '+ ',
-                                code,
+                                code: submittedCode,
                             },
                             {
                                 type: 'output',
@@ -436,11 +445,11 @@ for (const explicitRange of [false, true]) {
                 .find((editor) => editor.getDomNode()?.closest('.console-input'))!
                 .focus();
         });
-        await page.keyboard.type('g');
+        await page.keyboard.type('ggp');
         await expect.poll(() => pending.length).toBeGreaterThan(0);
         const request = pending[0];
-        await page.keyboard.type('gpl');
-        const editRange = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } };
+        await page.keyboard.type('l');
+        const editRange = { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } };
         await backend.notify(LspTunnelMethods.message, {
             ...request,
             message: {
@@ -617,6 +626,105 @@ test('Monaco shows signature help from a language provider', async ({ page }) =>
     await expect(page.locator('.parameter-hints-widget .signature')).toHaveText(
         'sum(values, offset)',
     );
+});
+
+test('Console puts completions and their documentation in front of signature help', async ({
+    page,
+}) => {
+    const backend = await openConsole(page);
+    const input = 'ggplot(dat';
+    await page.evaluate((input) => {
+        const monaco = (globalThis as typeof globalThis & { monaco: typeof Monaco }).monaco;
+        const editor = monaco.editor
+            .getEditors()
+            .find((editor) => editor.getDomNode()?.closest('.console-input'))!;
+        const language = editor.getModel()!.getLanguageId();
+        monaco.languages.registerSignatureHelpProvider(language, {
+            provideSignatureHelp: () => ({
+                value: {
+                    signatures: [
+                        {
+                            label: 'ggplot(data = NULL, mapping = aes(), ..., environment = parent.frame())',
+                            parameters: [
+                                {
+                                    label: 'data',
+                                    documentation: 'The data parameter in the current function call.',
+                                },
+                                { label: 'mapping' },
+                            ],
+                        },
+                    ],
+                    activeSignature: 0,
+                    activeParameter: 0,
+                },
+                dispose() {},
+            }),
+        });
+        monaco.languages.registerCompletionItemProvider(language, {
+            provideCompletionItems: (_model, position) => ({
+                suggestions: ['data = ', 'data', 'data.table::'].map((label, index) => ({
+                    label,
+                    sortText: String(index),
+                    kind: monaco.languages.CompletionItemKind.Variable,
+                    insertText: label,
+                    range: new monaco.Range(1, position.column - 3, 1, position.column),
+                })),
+            }),
+            resolveCompletionItem: (item) =>
+                item.label === 'data = '
+                    ? { ...item, detail: 'ggplot()', documentation: 'Default dataset to use for plot.' }
+                    : item,
+        });
+        editor.setValue(input);
+        editor.setPosition({ lineNumber: 1, column: input.length + 1 });
+        editor.focus();
+    }, input);
+
+    const signature = page.locator('.console-input .parameter-hints-widget');
+    const suggestions = page.locator('.console-input .monaco-editor .suggest-widget');
+    const details = page.locator('.console-input .suggest-details');
+    await page.keyboard.press('Control+Space');
+    await expect(suggestions.locator('.monaco-list-row.focused')).toContainText('data =');
+    await expect(details.getByText('Default dataset to use for plot.')).toBeVisible();
+
+    // Create the signature widget after the list so DOM order alone cannot put the list above it.
+    await page.evaluate(() => {
+        const monaco = (globalThis as typeof globalThis & { monaco: typeof Monaco }).monaco;
+        monaco.editor
+            .getEditors()
+            .find((editor) => editor.getDomNode()?.closest('.console-input'))!
+            .trigger('test', 'editor.action.triggerParameterHints', null);
+    });
+    await expect(signature.getByText('The data parameter in the current function call.')).toBeVisible();
+    await expect
+        .poll(() => suggestions.evaluate((list) => {
+            const signature = list.closest('.monaco-editor')!
+                .querySelector('.parameter-hints-widget')!;
+            const completion = list.getBoundingClientRect();
+            const hints = signature.getBoundingClientRect();
+            const left = Math.max(completion.left, hints.left);
+            const right = Math.min(completion.right, hints.right);
+            const top = Math.max(completion.top, hints.top);
+            const bottom = Math.min(completion.bottom, hints.bottom);
+            return left < right && top < bottom && list.contains(
+                document.elementFromPoint((left + right) / 2, (top + bottom) / 2),
+            );
+        }))
+        .toBe(true);
+
+    await expect.poll(async () => {
+        const [list, documentation] = await Promise.all([
+            suggestions.boundingBox(),
+            details.boundingBox(),
+        ]);
+        return !!list && !!documentation && documentation.x >= list.x + list.width - 2;
+    }).toBe(true);
+
+    await page.keyboard.press('Control+Space');
+    await expect(details).not.toBeVisible();
+    expect(await backend.getState()).toMatchObject({ expandSuggestionDocs: false });
+    await page.keyboard.press('Tab');
+    await expect.poll(() => readConsoleInput(page)).toBe('ggplot(data = ');
 });
 
 test('Monaco scores selectors against session URI, scheme, and language through the editor-only entry', async ({

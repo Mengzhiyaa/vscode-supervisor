@@ -658,6 +658,7 @@
             1,
             Math.min(20, nextSettings?.sashSize ?? consoleSettings.sashSize),
         );
+        const editorOptions = nextSettings?.editorOptions ?? consoleSettings.editorOptions;
 
         applyScrollbackSize(normalizedScrollbackSize);
 
@@ -672,7 +673,8 @@
             consoleSettings.letterSpacing === letterSpacing &&
             consoleSettings.showResourceMonitor === showResourceMonitor &&
             consoleSettings.promptWhenIncomplete === promptWhenIncomplete &&
-            consoleSettings.sashSize === sashSize
+            consoleSettings.sashSize === sashSize &&
+            consoleSettings.editorOptions === editorOptions
         ) {
             return;
         }
@@ -690,6 +692,7 @@
             showResourceMonitor,
             promptWhenIncomplete,
             sashSize,
+            editorOptions,
         };
         if (sashSizeChanged) {
             updateLayout();

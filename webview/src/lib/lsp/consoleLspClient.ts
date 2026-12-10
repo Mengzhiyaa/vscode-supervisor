@@ -11,6 +11,8 @@ import {
     markdown,
     position,
     range,
+    signatureHelp,
+    stripMarkdownCodeFences,
     type LspCompletion,
 } from './conversions';
 import { requestWithDeadline } from './rpcLspTransport';
@@ -400,6 +402,16 @@ export class ConsoleLspClient {
             : undefined;
     }
 
+    private completionCommand(
+        command: Lsp.Command | undefined,
+        allowServerCommand: boolean,
+    ): monaco.languages.Command | undefined {
+        if (command?.command === 'editor.action.triggerParameterHints') {
+            return { id: command.command, title: command.title };
+        }
+        return allowServerCommand ? this.command(command) : undefined;
+    }
+
     private refreshProviders(): void {
         if (this.disposed || this.model.isDisposed()) {
             return;
@@ -413,8 +425,10 @@ export class ConsoleLspClient {
             this.owns(model) && Boolean(this.options(method));
         const add = (provider: monaco.IDisposable) => this.providers.push(provider);
         const complete = this.options('textDocument/completion');
-        // A session-scoped fallback remains useful even when its server has no completion capability.
-        if (complete || this.configuration.kernelCompletionFallback !== false) {
+        // A server with a completion provider owns its results, including empty lists.
+        const useKernelCompletion =
+            !complete && this.configuration.kernelCompletionFallback !== false;
+        if (complete || useKernelCompletion) {
             add(
                 monaco.languages.registerCompletionItemProvider(selector, {
                     triggerCharacters: complete?.triggerCharacters as string[] | undefined,
@@ -488,7 +502,7 @@ export class ConsoleLspClient {
                         const items = Array.isArray(result) ? result : (result?.items ?? []);
                         const changed = version !== model.getVersionId();
                         // Only edits within the original word can be reused against a newer buffer.
-                        // Extra edits stay version-bound, and server commands are omitted below.
+                        // Extra edits and server commands stay version-bound.
                         const reusableItems = changed
                             ? items.filter((item) => {
                                   if (item.additionalTextEdits?.length) {
@@ -509,18 +523,16 @@ export class ConsoleLspClient {
                                 return {
                                     ...converted,
                                     version,
+                                    isCurrent,
                                     range: item.textEdit ? converted.range : defaultRange,
-                                    command: changed ? undefined : this.command(item.command),
+                                    command: this.completionCommand(item.command, !changed),
                                     commitCharacters:
                                         item.commitCharacters ??
                                         (complete?.allCommitCharacters as string[] | undefined),
                                 };
                             },
                         );
-                        if (
-                            suggestions.length === 0 &&
-                            this.configuration.kernelCompletionFallback !== false
-                        ) {
+                        if (useKernelCompletion) {
                             suggestions.push(...(await this.fallback(at, token)));
                         }
                         if (token.isCancellationRequested || !isCurrent()) {
@@ -534,19 +546,27 @@ export class ConsoleLspClient {
                     resolveCompletionItem: complete?.resolveProvider
                         ? async (item, token) => {
                               const original = item as LspCompletion;
-                              if (
-                                  !original.lspItem ||
-                                  original.version !== this.model.getVersionId()
-                              ) {
+                              if (!original.lspItem || !original.isCurrent?.()) {
                                   return item;
                               }
                               const resolved = await this.request<Lsp.CompletionItem>(
                                   'completionItem/resolve',
                                   original.lspItem,
                                   token,
+                                  original.isCurrent,
                               );
                               if (!resolved) {
                                   return item;
+                              }
+                              if (original.version !== this.model.getVersionId()) {
+                                  return {
+                                      ...item,
+                                      detail: resolved.detail ?? item.detail,
+                                      documentation:
+                                          resolved.documentation === undefined
+                                              ? item.documentation
+                                              : markdown(resolved.documentation),
+                                  };
                               }
                               // Keep the selected item's original insertion range when resolve only adds documentation.
                               const insertion =
@@ -554,6 +574,7 @@ export class ConsoleLspClient {
                                       ? original.range.insert
                                       : original.range;
                               return {
+                                  ...item,
                                   ...completion(
                                       { ...original.lspItem, ...resolved },
                                       this.model,
@@ -562,11 +583,13 @@ export class ConsoleLspClient {
                                           insertion.endColumn,
                                       ),
                                   ),
+                                  isCurrent: original.isCurrent,
                                   range: original.range,
                                   commitCharacters:
                                       resolved.commitCharacters ?? original.commitCharacters,
-                                  command: this.command(
+                                  command: this.completionCommand(
                                       resolved.command ?? original.lspItem.command,
+                                      true,
                                   ),
                               };
                           }
@@ -586,18 +609,40 @@ export class ConsoleLspClient {
                             this.at(at),
                             token,
                         );
-                        return value
-                            ? {
-                                  contents: hoverContents(value.contents),
-                                  range: value.range ? range(value.range) : undefined,
-                              }
-                            : null;
+                        if (!value) {
+                            return null;
+                        }
+                        const contents = hoverContents(value.contents);
+                        const text = stripMarkdownCodeFences(
+                            contents.map((entry) => entry.value).join(''),
+                        );
+                        if (!contents.length || text.endsWith('Unknown')) {
+                            return null;
+                        }
+                        if (value.range) {
+                            return { contents, range: range(value.range) };
+                        }
+                        const word = model.getWordAtPosition(at);
+                        return {
+                            contents,
+                            range: new monaco.Range(
+                                at.lineNumber,
+                                word?.startColumn ?? at.column,
+                                at.lineNumber,
+                                word?.endColumn ?? at.column,
+                            ),
+                        };
                     },
                 }),
             );
         }
         const signature = this.options('textDocument/signatureHelp');
         if (signature) {
+            // Monaco creates a new help object when cycling overloads but keeps its signatures array.
+            const previousSignatures = new WeakMap<
+                monaco.languages.SignatureInformation[],
+                Lsp.SignatureHelp
+            >();
             add(
                 monaco.languages.registerSignatureHelpProvider(selector, {
                     signatureHelpTriggerCharacters: signature.triggerCharacters as
@@ -608,6 +653,15 @@ export class ConsoleLspClient {
                         if (!supports('textDocument/signatureHelp', model)) {
                             return null;
                         }
+                        const active = context.activeSignatureHelp;
+                        const previous = active && previousSignatures.get(active.signatures);
+                        const activeSignatureHelp = active &&
+                            previous && {
+                                ...previous,
+                                activeSignature: active.activeSignature,
+                                activeParameter:
+                                    active.activeParameter < 0 ? null : active.activeParameter,
+                            };
                         const value = await this.request<Lsp.SignatureHelp>(
                             'textDocument/signatureHelp',
                             {
@@ -616,40 +670,23 @@ export class ConsoleLspClient {
                                     triggerKind: context.triggerKind,
                                     triggerCharacter: context.triggerCharacter,
                                     isRetrigger: context.isRetrigger,
+                                    activeSignatureHelp,
                                 },
                             },
                             token,
                         );
-                        return value
-                            ? {
-                                  value: {
-                                      signatures: value.signatures.map((signature) => ({
-                                          ...signature,
-                                          // Monaco uses a numeric index; -1 leaves every parameter unhighlighted.
-                                          activeParameter:
-                                              signature.activeParameter === null
-                                                  ? -1
-                                                  : signature.activeParameter,
-                                          documentation: signature.documentation
-                                              ? markdown(signature.documentation)
-                                              : undefined,
-                                          parameters:
-                                              signature.parameters?.map((parameter) => ({
-                                                  ...parameter,
-                                                  documentation: parameter.documentation
-                                                      ? markdown(parameter.documentation)
-                                                      : undefined,
-                                              })) ?? [],
-                                      })),
-                                      activeSignature: value.activeSignature ?? 0,
-                                      activeParameter:
-                                          value.activeParameter === null
-                                              ? -1
-                                              : (value.activeParameter ?? 0),
-                                  },
-                                  dispose() {},
-                              }
-                            : null;
+                        if (
+                            !value ||
+                            value.signatures.every(
+                                (candidate) =>
+                                    stripMarkdownCodeFences(candidate.label) === 'Unknown',
+                            )
+                        ) {
+                            return null;
+                        }
+                        const hints = signatureHelp(value);
+                        previousSignatures.set(hints.signatures, value);
+                        return { value: hints, dispose() {} };
                     },
                 }),
             );

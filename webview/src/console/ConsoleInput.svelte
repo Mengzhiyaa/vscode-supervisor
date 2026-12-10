@@ -26,6 +26,7 @@
     } from '$lib/monaco/languageSupport';
     import type { ConsoleSettings, ConsoleState } from '../types/console';
     import { createEditorHost } from './services/editorHost';
+    import { configureConsoleSuggestions } from './services/consoleSuggestions';
     import {
         createSessionModelManager,
         type ConsoleInputCommand,
@@ -140,6 +141,7 @@
     let historyItems = $state<HistoryMatch[]>([]);
     let historyBrowserContext: monaco.editor.IContextKey<boolean> | undefined;
     let interruptContext: monaco.editor.IContextKey<boolean> | undefined;
+    let tabSuggestEnabled: monaco.editor.IContextKey<boolean> | undefined;
 
     function setHistoryBrowserActive(value: boolean): void {
         historyBrowserActive = value;
@@ -359,12 +361,40 @@
         return Math.round(settings.fontSize * settings.lineHeight);
     }
 
-    function applyConsoleFontSettings(settings: ConsoleSettings): void {
+    function getConsoleEditorOptions(settings: ConsoleSettings): monaco.editor.IEditorOptions {
+        const options: Partial<NonNullable<ConsoleSettings['editorOptions']>> =
+            settings.editorOptions ?? {};
+        const {
+            quickSuggestionsMinimumLength: _minimumLength,
+            tabSuggest: _tabSuggest,
+            ...configured
+        } = options;
+        const quickSuggestions = configured.quickSuggestions ?? {
+            other: 'offWhenInlineCompletions' as const,
+            comments: 'off' as const,
+            strings: 'off' as const,
+        };
+        return {
+            quickSuggestionsDelay: 250,
+            suggestOnTriggerCharacters: true,
+            acceptSuggestionOnEnter: 'on',
+            tabCompletion: 'off',
+            ...configured,
+            quickSuggestions:
+                typeof quickSuggestions === 'object' ? { ...quickSuggestions } : quickSuggestions,
+            hover: { ...configured.hover },
+            parameterHints: { ...configured.parameterHints },
+            suggest: { ...configured.suggest },
+        };
+    }
+
+    function applyConsoleEditorSettings(settings: ConsoleSettings): void {
         if (!codeEditorWidget) {
             return;
         }
 
         codeEditorWidget.updateOptions({
+            ...getConsoleEditorOptions(settings),
             fontFamily: settings.fontFamily,
             fontSize: settings.fontSize,
             lineHeight: getConsoleLineHeightPx(settings),
@@ -373,6 +403,7 @@
             fontWeight: settings.fontWeight,
             letterSpacing: settings.letterSpacing,
         });
+        tabSuggestEnabled?.set(settings.editorOptions?.tabSuggest !== 'off');
 
         const layoutWidth = codeEditorWidgetContainerRef?.clientWidth || codeEditorWidth;
         codeEditorWidth = layoutWidth;
@@ -1198,29 +1229,23 @@
                 fontSize,
                 lineHeight,
                 padding: { top: 4, bottom: 4 },
-                // Enable suggestions/completions
-                quickSuggestions: true,
-                suggestOnTriggerCharacters: true,
-                acceptSuggestionOnEnter: 'on',
-                tabCompletion: 'on',
+                ...getConsoleEditorOptions(consoleSettings),
                 // Also delete empty pairs restored from history or pasted in.
                 autoClosingDelete: 'always',
                 emptySelectionClipboard: false,
-                // Hover support
-                hover: {
-                    enabled: 'on',
-                    delay: 300,
-                },
-                // Parameter hints (signature help)
-                parameterHints: {
-                    enabled: true,
-                    cycle: true,
-                },
                 // Line numbers options
                 ...createLineNumbersOptions(),
             });
 
             editorHost.setEditor(codeEditorWidget);
+            const suggestions = configureConsoleSuggestions(
+                codeEditorWidget,
+                () => historyBrowserActive,
+                () => consoleSettings.editorOptions?.quickSuggestionsMinimumLength ?? 3,
+            );
+            if (suggestions) {
+                disposables.push(suggestions);
+            }
 
             await activateSessionModel(sessionId, initialLanguageId, true);
             syncKnownSessionModels();
@@ -1395,6 +1420,7 @@
         disposables.forEach((d) => d.dispose());
         historyBrowserContext = undefined;
         interruptContext = undefined;
+        tabSuggestEnabled = undefined;
         if (inputVisibilityAnimationFrame !== undefined) {
             cancelAnimationFrame(inputVisibilityAnimationFrame);
         }
@@ -1514,7 +1540,7 @@
             return;
         }
 
-        applyConsoleFontSettings(currentConsoleSettings);
+        applyConsoleEditorSettings(currentConsoleSettings);
     });
 
     function shouldTriggerSuggestOnTab(): boolean {
@@ -1597,8 +1623,7 @@
     }
 
     async function submitInput(): Promise<void> {
-        // This handler runs only when native completion cannot accept Enter.
-        // Dismiss loading/empty suggestions before accepting history or submitting.
+        // Cancel any suggestion request still pending before submitting.
         cancelSuggestWidget();
         if (historyBrowserActive) {
             acceptHistoryMatch(historyBrowserSelectedIndex);
@@ -1625,6 +1650,10 @@
             historyBrowserActive,
         );
         interruptContext = editor.createContextKey<boolean>('consoleCanInterrupt', false);
+        tabSuggestEnabled = editor.createContextKey<boolean>(
+            'consoleTabSuggestEnabled',
+            consoleSettings.editorOptions?.tabSuggest !== 'off',
+        );
         const firstLine = editor.createContextKey<boolean>('consoleInputFirstLine', false);
         const lastLine = editor.createContextKey<boolean>('consoleInputLastLine', false);
         const emptyInput = editor.createContextKey<boolean>('consoleInputEmpty', true);
@@ -1673,16 +1702,12 @@
         ];
         const noSuggestion = '!suggestWidgetVisible';
         const normalInput = `${noSuggestion} && !consoleHistoryVisible`;
-        // Match Monaco's acceptSelectedSuggestion Enter condition, including its
-        // precondition. Visibility alone also covers loading/empty suggestion
-        // widgets, which cannot accept Enter and must not fall through to typing.
-        const acceptsSuggestionOnEnter =
-            'suggestWidgetVisible && suggestWidgetHasFocusedSuggestion && textInputFocus && acceptSuggestionOnEnter && suggestionMakesTextEdit';
+        // Leave Enter with the editor whenever the suggestion widget is visible.
         addAction(
             'submit',
             'Submit Console Input',
             [monaco.KeyCode.Enter],
-            `!(${acceptsSuggestionOnEnter})`,
+            noSuggestion,
             submitInput,
         );
         addAction(
@@ -1698,7 +1723,7 @@
             'tabSuggest',
             'Show Console Suggestions',
             [monaco.KeyCode.Tab],
-            `${normalInput} && consoleTabSuggest && !inSnippetMode && !inlineSuggestionVisible`,
+            `${normalInput} && consoleTabSuggestEnabled && consoleTabSuggest && config.editor.tabCompletion == 'off' && !editorTabMovesFocus && !inSnippetMode && !inlineSuggestionVisible && !inlineEditVisible`,
             () => {
                 editor.trigger('console', 'editor.action.triggerSuggest', null);
             },
@@ -1932,18 +1957,6 @@
         font-weight: bold;
     }
 
-    /* Ensure Monaco's suggest widget and signature help can extend beyond container */
-    :global(.monaco-editor .suggest-widget),
-    :global(.monaco-editor .signature-help-widget),
-    :global(.monaco-editor .parameter-hints-widget) {
-        z-index: 10000 !important;
-    }
-
-    /* Fixed overflow widgets container should be visible above everything */
-    :global(.overflow-guard > .overflowingContentWidgets) {
-        z-index: 10000 !important;
-    }
-
     /* --- Monaco widget theme overrides using VS Code CSS variables --- */
 
     /* Hover widget */
@@ -1980,8 +1993,9 @@
         ) !important;
     }
 
-    /* Suggest widget */
-    :global(.monaco-editor .suggest-widget) {
+    /* Suggest list and its separate details overlay */
+    :global(.monaco-editor .suggest-widget),
+    :global(.monaco-editor .suggest-details) {
         background-color: var(
             --vscode-editorSuggestWidget-background,
             var(--vscode-editorWidget-background)
@@ -1990,8 +2004,10 @@
             --vscode-editorSuggestWidget-foreground,
             var(--vscode-editorWidget-foreground)
         ) !important;
-        border: 1px solid
-            var(--vscode-editorSuggestWidget-border, var(--vscode-editorWidget-border, transparent)) !important;
+        border-color: var(
+            --vscode-editorSuggestWidget-border,
+            var(--vscode-editorWidget-border, transparent)
+        );
     }
 
     :global(.monaco-editor .suggest-widget .monaco-list .monaco-list-row.focused) {
@@ -2003,19 +2019,6 @@
             --vscode-editorSuggestWidget-selectedForeground,
             var(--vscode-list-activeSelectionForeground)
         ) !important;
-    }
-
-    :global(.monaco-editor .suggest-widget .details) {
-        background-color: var(
-            --vscode-editorSuggestWidget-background,
-            var(--vscode-editorWidget-background)
-        ) !important;
-        color: var(
-            --vscode-editorSuggestWidget-foreground,
-            var(--vscode-editorWidget-foreground)
-        ) !important;
-        border-left: 1px solid
-            var(--vscode-editorSuggestWidget-border, var(--vscode-editorWidget-border, transparent)) !important;
     }
 
     /* Parameter hints / signature help widget */

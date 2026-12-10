@@ -30,7 +30,7 @@ import {
     type IConsoleCodeAttribution,
 } from '../services/console/interfaces/consoleService';
 import { ConsoleThemeProvider } from './consoleThemeProvider';
-import { resolveConsoleAppearance } from './consoleSettings';
+import { resolveConsoleAppearance, resolveConsoleEditorSettings } from './consoleSettings';
 import { SessionSnapshotBuilder } from './sessionSnapshotBuilder';
 import {
     ConsoleResourceUsageCoordinator,
@@ -321,9 +321,7 @@ export class ConsoleViewProvider extends BaseWebviewProvider {
         const disposables: vscode.Disposable[] = [];
 
         // Runtime operation labels are independent of Console execution state.
-        disposables.push(
-            session.onDidChangeRuntimeState(() => this._sendSessionInfoUpdate()),
-        );
+        disposables.push(session.onDidChangeRuntimeState(() => this._sendSessionInfoUpdate()));
 
         // Listen for startup complete event (Positron pattern: onDidCompleteStartup)
         disposables.push(
@@ -1294,6 +1292,7 @@ export class ConsoleViewProvider extends BaseWebviewProvider {
                 true,
             ),
             sashSize: Math.max(1, Math.min(20, rootConfig.get<number>('workbench.sashSize', 4))),
+            editorOptions: resolveConsoleEditorSettings(editorConfig, config),
         };
     }
 
@@ -1594,7 +1593,7 @@ export class ConsoleViewProvider extends BaseWebviewProvider {
             }),
         );
 
-        // Forward console appearance settings changes to the webview.
+        // Forward console settings changes to the webview.
         this._consoleServiceDisposables.push(
             vscode.workspace.onDidChangeConfiguration((e) => {
                 if (e.affectsConfiguration('workbench.iconTheme')) {
@@ -1614,14 +1613,12 @@ export class ConsoleViewProvider extends BaseWebviewProvider {
                     e.affectsConfiguration(CoreConfigurationKeys.consoleLetterSpacing) ||
                     e.affectsConfiguration(CoreConfigurationKeys.consoleShowResourceMonitor) ||
                     e.affectsConfiguration(CoreConfigurationKeys.consolePromptWhenIncomplete) ||
+                    e.affectsConfiguration(
+                        CoreConfigurationKeys.consoleQuickSuggestionsMinimumLength,
+                    ) ||
+                    e.affectsConfiguration(CoreConfigurationKeys.consoleTabSuggest) ||
                     e.affectsConfiguration('workbench.sashSize') ||
-                    e.affectsConfiguration('editor.fontFamily') ||
-                    e.affectsConfiguration('editor.fontSize') ||
-                    e.affectsConfiguration('editor.lineHeight') ||
-                    e.affectsConfiguration('editor.fontLigatures') ||
-                    e.affectsConfiguration('editor.fontVariations') ||
-                    e.affectsConfiguration('editor.fontWeight') ||
-                    e.affectsConfiguration('editor.letterSpacing')
+                    e.affectsConfiguration('editor')
                 ) {
                     this._sendConsoleSettingsChanged();
                 }

@@ -1,3 +1,6 @@
+import type { WorkspaceConfiguration } from 'vscode';
+import type { ConsoleEditorSettings } from '../rpc/webview/console';
+
 export interface InspectableConfigValue<T> {
     defaultValue?: T;
     defaultLanguageValue?: T;
@@ -46,6 +49,69 @@ function hasExplicitConfigValue<T>(inspection?: InspectableConfigValue<T>): bool
         inspection.workspaceLanguageValue !== undefined ||
         inspection.workspaceFolderLanguageValue !== undefined
     );
+}
+
+export function resolveConsoleEditorSettings(
+    config: WorkspaceConfiguration,
+    supervisorConfig: WorkspaceConfiguration,
+): ConsoleEditorSettings {
+    const configuredQuickSuggestions =
+        config.inspect<ConsoleEditorSettings['quickSuggestions']>('quickSuggestions');
+    let quickSuggestions: ConsoleEditorSettings['quickSuggestions'] = {
+        other: 'offWhenInlineCompletions',
+        comments: 'off',
+        strings: 'off',
+    };
+    for (const value of [
+        configuredQuickSuggestions?.globalValue,
+        configuredQuickSuggestions?.workspaceValue,
+        configuredQuickSuggestions?.workspaceFolderValue,
+    ]) {
+        if (value !== undefined) {
+            quickSuggestions =
+                typeof quickSuggestions === 'object' && typeof value === 'object'
+                    ? { ...quickSuggestions, ...value }
+                    : value;
+        }
+    }
+
+    const hoverEnabled = config.get<boolean | ConsoleEditorSettings['hover']['enabled']>(
+        'hover.enabled',
+    );
+    return {
+        quickSuggestions,
+        quickSuggestionsDelay: hasExplicitConfigValue(config.inspect('quickSuggestionsDelay'))
+            ? config.get('quickSuggestionsDelay', 250)
+            : 250,
+        quickSuggestionsMinimumLength: Math.trunc(
+            clampFiniteNumber(
+                supervisorConfig.get<number>('console.quickSuggestionsMinimumLength'),
+                3,
+                1,
+                10,
+            ),
+        ),
+        suggestOnTriggerCharacters: config.get('suggestOnTriggerCharacters', true),
+        acceptSuggestionOnEnter: config.get<ConsoleEditorSettings['acceptSuggestionOnEnter']>(
+            'acceptSuggestionOnEnter',
+            'on',
+        ),
+        tabCompletion: config.get<ConsoleEditorSettings['tabCompletion']>('tabCompletion', 'off'),
+        tabFocusMode: config.get('tabFocusMode', false),
+        tabSuggest: supervisorConfig.get('console.tabSuggest') === 'off' ? 'off' : 'on',
+        hover: {
+            ...config.get<ConsoleEditorSettings['hover']>('hover'),
+            enabled:
+                typeof hoverEnabled === 'boolean' ? (hoverEnabled ? 'on' : 'off') : hoverEnabled,
+        },
+        parameterHints: {
+            enabled: config.get('parameterHints.enabled', true),
+            cycle: hasExplicitConfigValue(config.inspect('parameterHints.cycle'))
+                ? config.get('parameterHints.cycle', true)
+                : true,
+        },
+        suggest: config.get<ConsoleEditorSettings['suggest']>('suggest', {}),
+    };
 }
 
 function clampFiniteNumber(
