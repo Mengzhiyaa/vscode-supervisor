@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'crypto';
 import { MessageConnection } from 'vscode-jsonrpc/node';
 import {
     ContextKeys,
+    CoreCommandIds,
     CoreConfigurationKeys,
     CoreConfigurationSections,
     ViewCommands,
@@ -30,7 +31,8 @@ import {
     type IConsoleCodeAttribution,
 } from '../services/console/interfaces/consoleService';
 import { ConsoleThemeProvider } from './consoleThemeProvider';
-import { resolveConsoleAppearance, resolveConsoleEditorSettings } from './consoleSettings';
+import { suggestFromHistory, suggestFromOpenFiles } from '../services/console/inlineSuggestions';
+import { resolveConsoleAppearance, resolveConsoleEditorSettings, resolveInlineSuggestions } from './consoleSettings';
 import { SessionSnapshotBuilder } from './sessionSnapshotBuilder';
 import {
     ConsoleResourceUsageCoordinator,
@@ -454,6 +456,33 @@ export class ConsoleViewProvider extends BaseWebviewProvider {
                 );
             },
         );
+
+        connection.onRequest(ConsoleProtocol.SetConsoleTabsEnabledRequest.type, async ({ enabled }) => {
+            await vscode.commands.executeCommand(
+                enabled ? CoreCommandIds.consoleShowTabs : CoreCommandIds.consoleHideTabs,
+            );
+        });
+        connection.onRequest(ConsoleProtocol.GetInlineSuggestionsRequest.type, async (params, token) => {
+            const { sessionId, prefix } = params;
+            const instance = this._consoleService?.getConsoleInstance(sessionId);
+            if (!instance || !this._consoleService || instance.promptActive ||
+                typeof prefix !== 'string' || token.isCancellationRequested) return [];
+            const options = resolveInlineSuggestions(
+                vscode.workspace.getConfiguration(CoreConfigurationSections.supervisor),
+            );
+            if (options.mode === 'off') return [];
+            const language = instance.runtimeMetadata.languageId;
+            const history = suggestFromHistory(
+                this._consoleService.getLanguageInputHistory(language),
+                prefix, options, instance.sessionMetadata.createdTimestamp,
+            );
+            if (history.length || options.mode !== 'historyAndFiles' ||
+                prefix.trim().length < options.minCharacters) return history;
+            const session = this._sessionManager?.getSession(sessionId);
+            return suggestFromOpenFiles(
+                language, prefix, options.maxLines, session?.lsp.statementRangeProvider, token,
+            );
+        });
 
         // Handle console settings request.
         connection.onRequest(ConsoleProtocol.GetConsoleSettingsRequest.type, async () => {
@@ -907,7 +936,14 @@ export class ConsoleViewProvider extends BaseWebviewProvider {
                 this._warnMissingSession('renameSession');
                 return;
             }
-            this._sessionManager.updateSessionName(params.sessionId, params.newName);
+            const session = this._sessionManager.getSession(params.sessionId);
+            if (!session) return;
+            const name = params.newName ?? await vscode.window.showInputBox({
+                title: vscode.l10n.t('Rename Console Session'),
+                value: session.sessionMetadata.sessionName,
+            });
+            if (!name?.trim() || this._sessionManager.getSession(params.sessionId) !== session) return;
+            this._sessionManager.updateSessionName(params.sessionId, name.trim());
             this._sendSessionInfoUpdate();
         });
     }
@@ -1292,6 +1328,8 @@ export class ConsoleViewProvider extends BaseWebviewProvider {
                 true,
             ),
             sashSize: Math.max(1, Math.min(20, rootConfig.get<number>('workbench.sashSize', 4))),
+            tabsEnabled: config.get('console.tabs.enabled', true),
+            inlineSuggestions: resolveInlineSuggestions(config),
             editorOptions: resolveConsoleEditorSettings(editorConfig, config),
         };
     }
@@ -1617,6 +1655,12 @@ export class ConsoleViewProvider extends BaseWebviewProvider {
                         CoreConfigurationKeys.consoleQuickSuggestionsMinimumLength,
                     ) ||
                     e.affectsConfiguration(CoreConfigurationKeys.consoleTabSuggest) ||
+                    e.affectsConfiguration(CoreConfigurationKeys.consoleTabsEnabled) ||
+                    e.affectsConfiguration(CoreConfigurationKeys.consoleInlineSuggestions) ||
+                    e.affectsConfiguration(CoreConfigurationKeys.consoleSuggestNextCommand) ||
+                    e.affectsConfiguration(CoreConfigurationKeys.consoleInlineSuggestionsDelay) ||
+                    e.affectsConfiguration(CoreConfigurationKeys.consoleInlineSuggestionsMaxLines) ||
+                    e.affectsConfiguration(CoreConfigurationKeys.consoleInlineSuggestionsMinCharacters) ||
                     e.affectsConfiguration('workbench.sashSize') ||
                     e.affectsConfiguration('editor')
                 ) {

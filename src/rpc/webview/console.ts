@@ -114,6 +114,14 @@ export interface ConsoleQuickSuggestions {
     strings?: boolean | 'on' | 'inline' | 'off' | 'offWhenInlineCompletions';
 }
 
+export interface ConsoleInlineSuggestions {
+    mode: 'historyAndFiles' | 'history' | 'off';
+    suggestNextCommand: boolean;
+    minCharacters: number;
+    maxLines: number;
+    delay: number;
+}
+
 export interface ConsoleSettings {
     scrollbackSize: number;
     fontFamily: string;
@@ -126,6 +134,8 @@ export interface ConsoleSettings {
     showResourceMonitor: boolean;
     promptWhenIncomplete: boolean;
     sashSize: number;
+    tabsEnabled?: boolean;
+    inlineSuggestions?: ConsoleInlineSuggestions;
     editorOptions?: ConsoleEditorSettings;
 }
 
@@ -298,6 +308,25 @@ export namespace AddHistoryRequest {
     }
 
     export const type = new RequestType<Params, void, void>('console/addHistory');
+}
+
+export namespace GetInlineSuggestionsRequest {
+
+    export interface Params {
+        sessionId: string;
+        prefix: string;
+    }
+
+    export const type = new RequestType<Params, string[], void>('console/getInlineSuggestions');
+}
+
+export namespace SetConsoleTabsEnabledRequest {
+
+    export interface Params {
+        enabled: boolean;
+    }
+
+    export const type = new RequestType<Params, void, void>('console/setTabsEnabled');
 }
 
 export namespace GetConsoleSettingsRequest {

@@ -200,6 +200,17 @@
     },
     {
       "kind": "interface",
+      "name": "ConsoleInlineSuggestions",
+      "fields": [
+        { "name": "mode", "type": "'historyAndFiles' | 'history' | 'off'" },
+        { "name": "suggestNextCommand", "type": "boolean" },
+        { "name": "minCharacters", "type": "number" },
+        { "name": "maxLines", "type": "number" },
+        { "name": "delay", "type": "number" }
+      ]
+    },
+    {
+      "kind": "interface",
       "name": "ConsoleSettings",
       "fields": [
         {
@@ -234,6 +245,8 @@
           "name": "sashSize",
           "type": "number"
         },
+        { "name": "tabsEnabled", "type": "boolean", "optional": true },
+        { "name": "inlineSuggestions", "type": "ConsoleInlineSuggestions", "optional": true },
         { "name": "editorOptions", "type": "ConsoleEditorSettings", "optional": true }
       ]
     },
@@ -644,6 +657,50 @@
             {
               "name": "code",
               "type": "string"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "name": "GetInlineSuggestionsRequest",
+      "method": "console/getInlineSuggestions",
+      "paramsType": "Params",
+      "resultType": "string[]",
+      "errorType": "void",
+      "declarations": [
+        {
+          "kind": "interface",
+          "name": "Params",
+          "fields": [
+            {
+              "name": "sessionId",
+              "type": "string"
+            },
+            {
+              "name": "prefix",
+              "type": "string"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "name": "SetConsoleTabsEnabledRequest",
+      "method": "console/setTabsEnabled",
+      "paramsType": "Params",
+      "resultType": "void",
+      "errorType": "void",
+      "declarations": [
+        {
+          "kind": "interface",
+          "name": "Params",
+          "fields": [
+            {
+              "name": "enabled",
+              "type": "boolean"
             }
           ]
         }

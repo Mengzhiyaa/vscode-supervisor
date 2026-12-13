@@ -52,6 +52,7 @@ suite('[Unit] DuckDB Data Explorer export', () => {
         view = Object.assign(Object.create(DuckDBTableView.prototype), {
             _duckdb: { query: async (sql: string) => connection.query(sql) },
             _fullSchema: schema,
+            _rowFilters: [],
             _filteredRowCount: 2,
             _whereClause: '',
             _sortClause: '',

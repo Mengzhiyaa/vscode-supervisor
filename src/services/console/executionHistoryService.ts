@@ -12,6 +12,8 @@ export interface InputHistoryEntry {
     readonly when: number;
     readonly input: string;
     readonly debug?: string;
+    readonly executionId?: string;
+    readonly failed?: boolean;
 }
 
 export enum ExecutionEntryType {
@@ -68,7 +70,8 @@ export class ExecutionHistoryService implements vscode.Disposable {
     }
 
     getInputEntries(languageId: string): InputHistoryEntry[] {
-        return [...this._loadLanguageEntries(languageId)];
+        const limit = this._maxHistorySize();
+        return limit ? this._loadLanguageEntries(languageId).slice(-limit) : [];
     }
 
     recordInput(
@@ -77,12 +80,13 @@ export class ExecutionHistoryService implements vscode.Disposable {
         input: string,
         when: number = Date.now(),
         debug?: string,
+        executionId?: string,
     ): void {
         if (this._disposed || !input.trim()) {
             return;
         }
 
-        const entry: InputHistoryEntry = { when, input, debug };
+        const entry: InputHistoryEntry = { when, input, debug, executionId };
         const sessionEntries = this._append(this._loadSessionEntries(sessionId), entry);
         const languageEntries = this._append(this._loadLanguageEntries(languageId), entry);
         this._sessionEntries.set(sessionId, sessionEntries);
@@ -90,6 +94,19 @@ export class ExecutionHistoryService implements vscode.Disposable {
         this._knownEmptySessions.delete(sessionId);
         this._persist(this._sessionKey(sessionId), sessionEntries);
         this._persist(this._languageKey(languageId), languageEntries);
+    }
+
+    markInputFailed(sessionId: string, languageId: string, executionId: string): void {
+        if (this._disposed || !executionId) return;
+        for (const [key, entries] of [
+            [this._sessionKey(sessionId), this._loadSessionEntries(sessionId)],
+            [this._languageKey(languageId), this._loadLanguageEntries(languageId)],
+        ] as const) {
+            const index = entries.findIndex((entry) => entry.executionId === executionId);
+            if (index < 0 || entries[index].failed) continue;
+            entries[index] = { ...entries[index], failed: true };
+            this._persist(key, entries);
+        }
     }
 
     getExecutionEntries(sessionId: string): ExecutionHistoryEntry[] {
@@ -341,9 +358,10 @@ export class ExecutionHistoryService implements vscode.Disposable {
             return this.getSessionInputEntries(sessionId);
         }
 
-        const entries = legacyInputs
+        const limit = this._maxHistorySize();
+        const entries = (limit ? legacyInputs : [])
             .filter((input) => typeof input === 'string' && input.trim().length > 0)
-            .slice(-this._maxHistorySize())
+            .slice(-limit)
             .map((input, index) => ({ when: index, input }));
         this._sessionEntries.set(sessionId, entries);
         if (entries.length === 0) {
@@ -351,9 +369,9 @@ export class ExecutionHistoryService implements vscode.Disposable {
         }
         this._persist(this._sessionKey(sessionId), entries);
 
-        const languageEntries = [...this._loadLanguageEntries(languageId), ...entries].slice(
-            -this._maxHistorySize(),
-        );
+        const languageEntries = limit
+            ? [...this._loadLanguageEntries(languageId), ...entries].slice(-limit)
+            : [];
         this._languageEntries.set(languageId, languageEntries);
         this._persist(this._languageKey(languageId), languageEntries);
         return [...entries];
@@ -507,6 +525,8 @@ export class ExecutionHistoryService implements vscode.Disposable {
     }
 
     private _read(key: string): InputHistoryEntry[] {
+        const limit = this._maxHistorySize();
+        if (!limit) return [];
         const stored = this._storage.get<unknown>(key, []);
         if (!Array.isArray(stored)) {
             this._outputChannel.warn(
@@ -522,7 +542,7 @@ export class ExecutionHistoryService implements vscode.Disposable {
                     typeof (entry as InputHistoryEntry).input === 'string' &&
                     typeof (entry as InputHistoryEntry).when === 'number',
             )
-            .slice(-this._maxHistorySize());
+            .slice(-limit);
     }
 
     private _append(
@@ -534,7 +554,8 @@ export class ExecutionHistoryService implements vscode.Disposable {
             return [];
         }
         const base =
-            entries.length > 0 && entries[entries.length - 1].input === entry.input
+            entries.length > 0 && entries[entries.length - 1].input === entry.input &&
+            entries[entries.length - 1].debug === entry.debug
                 ? entries.slice(0, -1)
                 : [...entries];
         return [...base, entry].slice(-max);

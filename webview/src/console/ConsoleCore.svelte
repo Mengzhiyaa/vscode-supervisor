@@ -189,7 +189,6 @@
     let containerHeight = $state(600);
     let consolePaneWidth = $state(0);
     let consoleTabListWidth = $state(0);
-    let consoleSessionListCollapsed = $state(false);
 
     // ActionBar state
     const workingDirectoryBySession = new SvelteMap<string, string>();
@@ -658,6 +657,8 @@
             1,
             Math.min(20, nextSettings?.sashSize ?? consoleSettings.sashSize),
         );
+        const tabsEnabled = nextSettings?.tabsEnabled ?? consoleSettings.tabsEnabled ?? true;
+        const inlineSuggestions = nextSettings?.inlineSuggestions ?? consoleSettings.inlineSuggestions;
         const editorOptions = nextSettings?.editorOptions ?? consoleSettings.editorOptions;
 
         applyScrollbackSize(normalizedScrollbackSize);
@@ -674,12 +675,14 @@
             consoleSettings.showResourceMonitor === showResourceMonitor &&
             consoleSettings.promptWhenIncomplete === promptWhenIncomplete &&
             consoleSettings.sashSize === sashSize &&
+            consoleSettings.inlineSuggestions === inlineSuggestions &&
+            consoleSettings.tabsEnabled === tabsEnabled &&
             consoleSettings.editorOptions === editorOptions
         ) {
             return;
         }
 
-        const sashSizeChanged = consoleSettings.sashSize !== sashSize;
+        const layoutChanged = consoleSettings.sashSize !== sashSize || consoleSettings.tabsEnabled !== tabsEnabled;
         consoleSettings = {
             scrollbackSize: normalizedScrollbackSize,
             fontFamily: normalizedFontFamily,
@@ -692,9 +695,11 @@
             showResourceMonitor,
             promptWhenIncomplete,
             sashSize,
+            tabsEnabled,
+            inlineSuggestions,
             editorOptions,
         };
-        if (sashSizeChanged) {
+        if (layoutChanged) {
             updateLayout();
         }
     }
@@ -1908,7 +1913,7 @@
         }
 
         // Only show tab list when there are multiple sessions
-        const shouldShowTabList = !consoleSessionListCollapsed && sessions.length > 1;
+        const shouldShowTabList = consoleSettings.tabsEnabled !== false && sessions.length > 1;
 
         if (!shouldShowTabList) {
             // Single session or collapsed: use full width
@@ -2109,7 +2114,11 @@
         }
     }
 
-    async function handleRenameSession(sessionId: string, newName: string) {
+    function setTabsEnabled(enabled: boolean) {
+        void connection?.sendRequest('console/setTabsEnabled', { enabled });
+    }
+
+    async function handleRenameSession(sessionId: string, newName?: string) {
         if (!connection) return;
         try {
             await connection.sendRequest('session/rename', {
@@ -2211,7 +2220,7 @@
         })),
     );
     const showSessionTabs = $derived(
-        !consoleSessionListCollapsed && sessions.length > 1 && consoleTabListWidth > 0,
+        consoleSettings.tabsEnabled !== false && sessions.length > 1 && consoleTabListWidth > 0,
     );
     const visibleConsolePaneWidth = $derived(showSessionTabs ? consolePaneWidth : containerWidth);
 </script>
@@ -2260,6 +2269,10 @@
                 canStart={canStartSession(activeSession)}
                 traceEnabled={activeConsoleInstance?.trace ?? false}
                 session={activeSession}
+                switchableSessions={consoleSettings.tabsEnabled === false ? sessions : []}
+                onSelectSession={handleSetForegroundSession}
+                onRenameSession={handleRenameSession}
+                onShowTabs={() => setTabsEnabled(true)}
                 resourceUsageHistory={activeConsoleSessionId
                     ? (resourceUsageBySession.get(activeConsoleSessionId) ?? [])
                     : []}
@@ -2385,6 +2398,7 @@
                 showResourceMonitor={consoleSettings.showResourceMonitor}
                 fileIconThemeSettingsId={consoleThemeData?.fileIconThemeSettingsId}
                 onSelectSession={handleSetForegroundSession}
+                onHideTabs={() => setTabsEnabled(false)}
                 onDeleteSession={handleDeleteSession}
                 onRenameSession={handleRenameSession}
                 onToggleResourceMonitor={() => {

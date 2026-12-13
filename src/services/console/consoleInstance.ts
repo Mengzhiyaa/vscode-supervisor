@@ -190,6 +190,7 @@ export class PositronConsoleInstance implements IPositronConsoleInstance {
     private _inputBoundaryDocumentRegistration: vscode.Disposable | undefined;
 
     // Input history (1:1 Positron)
+    private _lastInputExecutionId?: string;
     private _inputHistory: string[] = [];
     private _inputHistoryIndex = -1;
     private _savedCurrentInput = '';
@@ -1740,7 +1741,7 @@ export class PositronConsoleInstance implements IPositronConsoleInstance {
         );
 
         if (mode !== RuntimeCodeExecutionMode.Silent) {
-            this.addToInputHistory(code);
+            this.addToInputHistory(code, execId);
         }
 
         this._onDidExecuteCodeEmitter.fire({
@@ -1984,7 +1985,7 @@ export class PositronConsoleInstance implements IPositronConsoleInstance {
         );
 
         if (pendingItem.mode !== RuntimeCodeExecutionMode.Silent) {
-            this.addToInputHistory(pendingItem.code);
+            this.addToInputHistory(pendingItem.code, id);
         }
 
         this._onDidExecuteCodeEmitter.fire({
@@ -2097,6 +2098,9 @@ export class PositronConsoleInstance implements IPositronConsoleInstance {
             message.name,
             message.message,
             message.traceback || [],
+        );
+        this._executionHistoryService?.markInputFailed(
+            this.sessionId, this._runtimeMetadata.languageId, message.parent_id,
         );
         this._executionHistoryService?.recordExecutionError(
             this.sessionId,
@@ -2278,7 +2282,7 @@ export class PositronConsoleInstance implements IPositronConsoleInstance {
         );
 
         // Update input history for runtime-driven executions
-        this.addToInputHistory(message.code);
+        this.addToInputHistory(message.code, message.parent_id);
 
         // If this was direct injection, fire execute event for history (Positron pattern)
         if (
@@ -2580,19 +2584,21 @@ export class PositronConsoleInstance implements IPositronConsoleInstance {
      * Add entry to input history.
      * @param code The code to add to history
      */
-    addToInputHistory(code: string): void {
-        // Don't add empty strings or duplicates of last entry
-        if (!code.trim() || (this._inputHistory.length > 0 && this._inputHistory[0] === code)) {
-            return;
-        }
-
-        // Add to beginning of history (most recent first)
-        this._inputHistory.unshift(code);
+    addToInputHistory(code: string, executionId?: string): void {
+        if (!code.trim()) return;
+        const duplicate = this._inputHistory[0] === code;
+        if (duplicate && (!executionId || executionId === this._lastInputExecutionId)) return;
+        this._lastInputExecutionId = executionId;
         this._executionHistoryService?.recordInput(
             this.sessionId,
             this._runtimeMetadata.languageId,
             code,
+            Date.now(),
+            vscode.debug.activeDebugSession ? 'active' : undefined,
+            executionId,
         );
+        if (duplicate) return;
+        this._inputHistory.unshift(code);
 
         // Limit history size (Positron uses 1000)
         const maxHistorySize = 1000;

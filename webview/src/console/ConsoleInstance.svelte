@@ -930,7 +930,7 @@
     class:hidden={!active}
     role="tabpanel"
     tabindex="0"
-    aria-labelledby="console-tab-{session.id}"
+    aria-label={session.name || session.runtimeName}
     data-testid="console-{session.id}"
     style="width: {adjustedWidth}px; white-space: {wordWrap
         ? 'pre-wrap'

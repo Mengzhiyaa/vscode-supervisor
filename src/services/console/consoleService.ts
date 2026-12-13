@@ -451,6 +451,13 @@ export class PositronConsoleService implements IPositronConsoleService {
         return this._consoleInstancesBySessionId.get(sessionId);
     }
 
+    getLanguageInputHistory(languageId: string) {
+        const debugging = !!vscode.debug.activeDebugSession;
+        return (this._executionHistoryService?.getInputEntries(languageId) ?? []).filter(
+            (entry) => (!!entry.debug && entry.debug !== 'inactive') === debugging,
+        );
+    }
+
     async flushPersistedState(): Promise<void> {
         await this._consoleStateStore?.flush();
         await this._executionHistoryService?.flush();

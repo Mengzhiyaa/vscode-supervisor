@@ -1,4 +1,8 @@
 {
+  "Hide Tabs": "隐藏标签",
+  "Show Tabs": "显示标签",
+  "Switch Console Session": "切换控制台会话",
+  "Rename Console Session": "重命名控制台会话",
   "Preparing code…": "正在准备代码…",
   "Run as Is": "按原样运行",
   "Run without waiting for statement detection.": "不等待语句识别，直接运行。",

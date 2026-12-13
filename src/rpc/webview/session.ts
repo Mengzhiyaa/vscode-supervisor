@@ -77,7 +77,7 @@ export namespace RenameSessionRequest {
 
     export interface Params {
         sessionId: string;
-        newName: string;
+        newName?: string;
     }
 
     export const type = new RequestType<Params, void, void>('session/rename');

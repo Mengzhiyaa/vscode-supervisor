@@ -173,7 +173,16 @@ export function registerConsoleDefaults(
     // Console models request native LSP independently of language tokenizer modules.
     backend.onRequest('lspTunnel/open', () => ({ supported: false }));
     backend.onRequest('lspTunnel/close', () => undefined);
+    let tabsEnabled = options.settings?.tabsEnabled ?? true;
+    backend.onRequest(ConsoleMethods.getInlineSuggestions, () => []);
+    backend.onRequest(ConsoleMethods.setTabsEnabled, async (request) => {
+        tabsEnabled = (request.params as { enabled: boolean }).enabled;
+        await backend.notify(ConsoleMethods.settingsChanged, { tabsEnabled });
+    });
     backend.onRequest(ConsoleMethods.getSettings, () => ({
+        inlineSuggestions: {
+            mode: 'historyAndFiles', minCharacters: 3, delay: 50, maxLines: 3, suggestNextCommand: true,
+        },
         scrollbackSize: 1000,
         fontFamily: 'var(--vscode-editor-font-family)',
         fontSize: 13,
@@ -186,6 +195,7 @@ export function registerConsoleDefaults(
         promptWhenIncomplete: true,
         sashSize: 4,
         ...options.settings,
+        tabsEnabled,
     }));
     backend.onRequest(SessionMethods.switch, async (request) => {
         activeSessionId = (request.params as { sessionId: string }).sessionId;

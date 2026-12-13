@@ -39,6 +39,10 @@
         readonly canStart: boolean;
         readonly traceEnabled: boolean;
         readonly session?: SessionInfo;
+        readonly switchableSessions: SessionInfo[];
+        readonly onSelectSession: (id: string) => void;
+        readonly onRenameSession: (id: string) => void;
+        readonly onShowTabs: () => void;
         readonly resourceUsageHistory?: Array<{ cpu_percent: number; memory_bytes: number }>;
         readonly showResourceMonitor?: boolean;
         readonly onInterrupt: () => void;
@@ -63,6 +67,10 @@
         canStart,
         traceEnabled,
         session,
+        switchableSessions,
+        onSelectSession,
+        onRenameSession,
+        onShowTabs,
         resourceUsageHistory = [],
         showResourceMonitor = true,
         onInterrupt,
@@ -341,6 +349,28 @@
         contextMenuPoint = { x: event.clientX, y: event.clientY };
     }}
 >
+    {#if switchableSessions.length}
+        <select
+            class="session-selector"
+            aria-label={localize('console.switchSession', 'Switch Console Session')}
+            value={session?.id}
+            onchange={(event) => {
+                const selector = event.currentTarget;
+                const index = selector.selectedIndex;
+                selector.value = session?.id ?? '';
+                if (index < 0) return;
+                if (index < switchableSessions.length) onSelectSession(switchableSessions[index].id);
+                else if (index === switchableSessions.length && session) onRenameSession(session.id);
+                else onShowTabs();
+            }}
+        >
+            {#each switchableSessions as item (item.id)}
+                <option value={item.id}>{item.name || item.runtimeName}</option>
+            {/each}
+            <option disabled={!session}>{localize('console.rename', 'Rename...')}</option>
+            <option>{localize('console.showTabs', 'Show Tabs')}</option>
+        </select>
+    {/if}
     <DynamicActionBar
         {leftActions}
         {rightActions}
@@ -361,7 +391,16 @@
 {/if}
 
 <style>
+    .session-selector {
+        max-width: min(36%, 220px);
+        margin: 3px 0 3px 6px;
+        color: var(--vscode-dropdown-foreground);
+        background: var(--vscode-dropdown-background);
+        border: 1px solid var(--vscode-dropdown-border, transparent);
+    }
+
     .console-action-bar {
+        display: flex;
         --positron-action-bar-bg: var(
             --vscode-positronActionBar-background,
             var(--vscode-panel-background, var(--vscode-editor-background))
@@ -381,6 +420,8 @@
     }
 
     .console-action-bar :global(.positron-dynamic-action-bar) {
+        flex: 1;
+        min-width: 0;
         height: var(--vscode-positronActionBar-height, 28px);
     }
 
