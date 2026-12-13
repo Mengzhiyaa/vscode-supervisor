@@ -3081,6 +3081,7 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
 
         // Get the response from Positron
         const response = await positron.methods.call(request.method, request.params, {
+            parentId: msg.parent_header?.msg_id,
             sessionId: this.metadata.sessionId,
         });
 

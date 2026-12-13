@@ -57,6 +57,8 @@ function isNotification(message: JsonRpcMessage): message is JsonRpcNotification
 }
 
 export class MockWebviewBackend {
+    private _nextHostRequest = 1;
+    private readonly _hostRequests = new Map<JsonRpcId, (response: JsonRpcResponse) => void>();
     private readonly _requestHandlers = new Map<string, RequestHandler>();
     private readonly _notificationHandlers = new Map<string, NotificationHandler>();
     private readonly _requestLog: JsonRpcRequest[] = [];
@@ -190,6 +192,28 @@ export class MockWebviewBackend {
         });
     }
 
+    async request<T>(method: string, params: unknown, timeoutMs = 5000): Promise<T> {
+        const id = `host-${this._nextHostRequest++}`;
+        return new Promise<T>((resolve, reject) => {
+            const timeout = setTimeout(() => {
+                this._hostRequests.delete(id);
+                void this.notify('$/cancelRequest', { id });
+                reject(new Error(`Timed out waiting for ${method}`));
+            }, timeoutMs);
+            this._hostRequests.set(id, (response) => {
+                clearTimeout(timeout);
+                this._hostRequests.delete(id);
+                if (response.error) reject(new Error(response.error.message));
+                else resolve(response.result as T);
+            });
+            void this._dispatchToPage({ jsonrpc: '2.0', id, method, params }).catch((error) => {
+                clearTimeout(timeout);
+                this._hostRequests.delete(id);
+                reject(error);
+            });
+        });
+    }
+
     async notify(method: string, params?: unknown): Promise<void> {
         await this._dispatchToPage({
             jsonrpc: '2.0',
@@ -315,6 +339,8 @@ export class MockWebviewBackend {
             this._notificationLog.push(message);
             this._resolveWaiters(this._notificationWaiters, this._notificationLog, message);
             await this._notificationHandlers.get(message.method)?.(message);
+        } else {
+            this._hostRequests.get(message.id)?.(message);
         }
     }
 

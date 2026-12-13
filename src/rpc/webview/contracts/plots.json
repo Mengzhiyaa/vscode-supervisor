@@ -70,6 +70,23 @@
     },
     {
       "kind": "request",
+      "name": "RenderPlotForCopyRequest",
+      "method": "plots/renderForCopy",
+      "paramsType": "Params",
+      "resultType": "string | null",
+      "errorType": "void",
+      "declarations": [
+        {
+          "kind": "interface",
+          "name": "Params",
+          "fields": [
+            { "name": "plotId", "type": "string" }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "request",
       "name": "RenderPlotRequest",
       "method": "plots/render",
       "paramsType": "Params",
@@ -1121,6 +1138,61 @@
               "name": "error",
               "type": "string",
               "optional": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "name": "LocatePointRequest",
+      "method": "plots/locatePoint",
+      "paramsType": "Params",
+      "resultType": "Point | null",
+      "errorType": "void",
+      "declarations": [
+        {
+          "kind": "interface",
+          "name": "Params",
+          "fields": [
+            {
+              "name": "imageUri",
+              "type": "string"
+            },
+            {
+              "name": "sessionId",
+              "type": "string"
+            },
+            {
+              "name": "plotId",
+              "type": "string"
+            },
+            {
+              "name": "width",
+              "type": "number"
+            },
+            {
+              "name": "height",
+              "type": "number"
+            },
+            {
+              "name": "executionId",
+              "optional": true,
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "kind": "interface",
+          "name": "Point",
+          "fields": [
+            {
+              "name": "x",
+              "type": "number"
+            },
+            {
+              "name": "y",
+              "type": "number"
             }
           ]
         }

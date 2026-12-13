@@ -139,6 +139,7 @@ export class WebviewManager implements vscode.Disposable {
             this._getAdditionalLocalResourceRoots,
         );
         this._disposables.push(
+            this._plotsProvider,
             vscode.window.registerWebviewViewProvider(ViewIds.plots, this._plotsProvider, {
                 webviewOptions: {
                     retainContextWhenHidden: true,

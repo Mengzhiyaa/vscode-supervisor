@@ -77,6 +77,9 @@ export interface PlotResult {
     /** The plot data, as a base64-encoded string */
     data: string;
 
+    /** Logical pixels per inch at a pixel ratio of one, when reported by the kernel. */
+    pixels_per_inch?: number | null;
+
     /** The MIME type of the plot data */
     mime_type: string;
 
@@ -90,13 +93,16 @@ export interface PlotResult {
  */
 export interface RenderParams {
     /** The requested size of the plot. If not provided, the plot will be rendered at its intrinsic size. */
-    size?: PlotSize;
+    size?: PlotSize & { unit: PlotUnit };
 
     /** The pixel ratio of the display device */
     pixel_ratio: number;
 
     /** The requested plot format */
     format: PlotRenderFormat;
+
+    /** Do not use export settings for future pre-renders. */
+    preview?: boolean;
 }
 
 /**

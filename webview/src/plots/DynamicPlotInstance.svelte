@@ -19,6 +19,7 @@
     import PanZoomImage from './PanZoomImage.svelte';
     import PlotProgressBar from './PlotProgressBar.svelte';
     import { ZoomLevel, PlotClientState } from './types';
+    import { PLOT_TOO_SMALL } from '@shared/plots';
 
     interface Props {
         width: number;
@@ -201,7 +202,13 @@
             if (!isCurrent()) {
                 return;
             }
-            const err = e as Error;
+            const err = e as Error & { code?: number };
+            if (err.code === PLOT_TOO_SMALL) {
+                // A previous image belongs to a different size and would hide the hint.
+                uri = '';
+                error = err.message;
+                return;
+            }
             if (err.name === 'Canceled' || err.message === 'Canceled') {
                 // A kernel pre-render can supersede the first RPC while the history
                 // layout changes. Retry so the first validated image can still arrive.

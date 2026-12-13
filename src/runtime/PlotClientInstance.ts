@@ -348,6 +348,7 @@ export class PlotClientInstance extends RuntimeClientInstance {
             pixel_ratio: preRender.settings.pixel_ratio || 1,
             format: preRender.settings.format ?? this._preRenderFormat(preRender.mime_type),
             renderTimeMs: 0,
+            pixelsPerInch: preRender.pixels_per_inch ?? undefined,
         };
     }
 
@@ -481,6 +482,7 @@ export class PlotClientInstance extends RuntimeClientInstance {
         size: IPlotSize | undefined,
         pixel_ratio: number,
         format: PlotRenderFormat,
+        inches?: IPlotSize,
     ): Promise<IRenderedPlot> {
         if (this._disposedPlot) {
             return Promise.reject(new vscode.CancellationError());
@@ -491,7 +493,7 @@ export class PlotClientInstance extends RuntimeClientInstance {
                 pixel_ratio,
                 format,
             },
-            { preview: true },
+            { preview: true, inches },
         );
         this._commProxy.render(request);
         return request.promise;

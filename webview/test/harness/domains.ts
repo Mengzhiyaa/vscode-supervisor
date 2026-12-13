@@ -266,7 +266,7 @@ export function registerPlotsDefaults(
         selectedPlotId?: string;
     } = {},
 ): void {
-    const plots = options.plots ?? [];
+    const plots = [...(options.plots ?? [])];
     let renderVersion = 1;
 
     backend.onRequest(PlotsMethods.getHistoryState, () => ({
@@ -301,7 +301,12 @@ export function registerPlotsDefaults(
     backend.onRequest(PlotsMethods.getIntrinsicSize, () => ({ intrinsicSize: undefined }));
     backend.onRequest(PlotsMethods.setCustomSize, () => undefined);
     backend.onRequest(PlotsMethods.clear, () => undefined);
-    backend.onRequest(PlotsMethods.delete, () => undefined);
+    backend.onRequest(PlotsMethods.delete, async ({ params }) => {
+        const { plotId } = params as { plotId: string };
+        const index = plots.findIndex((plot) => plot.id === plotId);
+        if (index >= 0) plots.splice(index, 1);
+        await backend.notify(PlotsMethods.removed, { plotIds: [plotId] });
+    });
     backend.onRequest(PlotsMethods.openInEditor, () => undefined);
     backend.onRequest(PlotsMethods.openInNewWindow, () => undefined);
     backend.onRequest(PlotsMethods.openGalleryInNewWindow, () => undefined);
@@ -312,6 +317,7 @@ export function registerPlotsDefaults(
     backend.onRequest(PlotsMethods.openDarkFilterSettings, () => undefined);
     backend.onRequest(PlotsMethods.closeAuxPanel, () => undefined);
     backend.onRequest(PlotsMethods.save, () => undefined);
+    backend.onRequest(PlotsMethods.renderForCopy, () => null);
     backend.onRequest(PlotsMethods.copy, () => undefined);
 }
 

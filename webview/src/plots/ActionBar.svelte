@@ -48,6 +48,7 @@
         onNext?: () => void;
         onSave?: () => void;
         onCopy?: () => void;
+        onCopyCustom?: () => void;
         onZoomChange?: (zoomLevel: ZoomLevel) => void;
         onDarkFilterChange?: (mode: DarkFilter) => void;
         onSelectSizingPolicy?: (policyId: string) => void;
@@ -87,6 +88,7 @@
         onNext,
         onSave,
         onCopy,
+        onCopyCustom,
         onZoomChange,
         onDarkFilterChange,
         onSelectSizingPolicy,
@@ -224,6 +226,14 @@
         return enablePopoutPlot ? 'popout' : 'gallery';
     });
 
+    const copyMenu = $derived<PlotMenuAction[]>([
+        { id: 'copy', label: copyPlotToClipboard, onSelected: handleCopy },
+        {
+            id: 'custom',
+            label: localize('plots.copyCustom', 'Copy plot at custom size'),
+            onSelected: () => onCopyCustom?.(),
+        },
+    ]);
     const zoomMenu = $derived(zoomActions(zoomLevel, onZoomChange));
     const sizingMenu = $derived(
         sizingActions(
@@ -333,10 +343,15 @@
             }
             if (enableCopyPlot) {
                 actions.push({
-                    fixedWidth: plotIconButtonWidth,
+                    fixedWidth: isDynamicPlot ? plotIconButtonWidth + 16 : plotIconButtonWidth,
                     separator: enableZoomPlot,
                     component: copySnippet,
-                    overflowMenuItem: {
+                    overflowSubmenu: isDynamicPlot ? {
+                        label: copyPlotToClipboard,
+                        icon: 'copy',
+                        entries: toContextMenuEntries(copyMenu),
+                    } : undefined,
+                    overflowMenuItem: isDynamicPlot ? undefined : {
                         label: copyPlotToClipboard,
                         icon: 'copy',
                         onSelected: handleCopy,
@@ -459,12 +474,24 @@
 {/snippet}
 
 {#snippet copySnippet()}
-    <ActionBarButton
-        icon="copy"
-        ariaLabel={copyPlotToClipboard}
-        tooltip={copyPlotToClipboard}
-        onclick={handleCopy}
-    />
+    {#if isDynamicPlot}
+        <ActionBarMenuButton
+            icon="copy"
+            dropdownIndicator="enabled-split"
+            ariaLabel={copyPlotToClipboard}
+            tooltip={copyPlotToClipboard}
+            dropdownAriaLabel={copyMenu[1].label}
+            dropdownTooltip={copyMenu[1].label}
+            actions={() => copyMenu}
+        />
+    {:else}
+        <ActionBarButton
+            icon="copy"
+            ariaLabel={copyPlotToClipboard}
+            tooltip={copyPlotToClipboard}
+            onclick={handleCopy}
+        />
+    {/if}
 {/snippet}
 
 {#snippet zoomSnippet()}

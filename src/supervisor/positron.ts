@@ -29,6 +29,24 @@ let sessionProvider:
           sessionId: string,
       ) => LanguageRuntimeSession | undefined | Promise<LanguageRuntimeSession | undefined>)
     | undefined;
+type PlotLocator = (request: {
+    sessionId: string;
+    plotId: string;
+    width: number;
+    height: number;
+    executionId?: string;
+}) => Promise<{ x: number; y: number } | null> | undefined;
+let plotLocator: PlotLocator | undefined;
+
+export function setPlotLocator(provider: PlotLocator): vscode.Disposable {
+    plotLocator = provider;
+    return new vscode.Disposable(() => {
+        if (plotLocator === provider) {
+            plotLocator = undefined;
+        }
+    });
+}
+
 let clearConsoleProvider: ((sessionId?: string) => boolean | Promise<boolean>) | undefined;
 
 let compatibilityContext: vscode.ExtensionContext | undefined;
@@ -505,6 +523,7 @@ async function getSessionForCall(
 // ============================================================================
 
 export interface PositronMethodsCallOptions {
+    readonly parentId?: string;
     readonly sessionId?: string;
 }
 
@@ -558,6 +577,30 @@ export const methods = {
                         { modal: true, detail: optionalString(values, 'message') ?? '' },
                     );
                     return resultReply(null);
+                }
+
+                case 'locate_plot_point': {
+                    const values = readParams(methodName, params);
+                    const plotId = readStringParam(methodName, values, 'plot_id');
+                    const { width, height } = values;
+                    if (!plotId || typeof width !== 'number' || !Number.isFinite(width) || width <= 0 ||
+                        typeof height !== 'number' || !Number.isFinite(height) || height <= 0) {
+                        throw new PositronCompatibilityError(
+                            'Expected a plot ID and positive image dimensions',
+                            RuntimeMethodErrorCode.InvalidParams,
+                        );
+                    }
+                    if (!options?.sessionId || !plotLocator) {
+                        return resultReply(null);
+                    }
+                    const point = await plotLocator({
+                        sessionId: options.sessionId,
+                        plotId,
+                        width,
+                        height,
+                        executionId: options.parentId || undefined,
+                    });
+                    return resultReply(point ?? null);
                 }
 
                 case 'select_file': {
