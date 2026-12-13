@@ -1340,9 +1340,7 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
             await this._startSessionForInstallation(
                 currentSession.runtimeMetadata.languageId,
                 installation,
-                currentSession.dynState.sessionName ||
-                    currentSession.sessionMetadata.sessionName ||
-                    currentSession.runtimeMetadata.runtimeName,
+                currentSession.runtimeMetadata.runtimeName,
             );
         } catch (error) {
             this._outputChannel.error(

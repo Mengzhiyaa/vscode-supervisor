@@ -93,6 +93,7 @@ export class RuntimeStartupService implements vscode.Disposable {
         LanguageRuntimeMetadata
     >();
     private readonly _runtimeManagers: IRuntimeManager[] = [];
+    private readonly _affiliatedSessionByLanguage = new Map<string, string>();
     private readonly _discoveryCompleteByExtHostId = new Map<number, boolean>();
     private readonly _workspaceRecommendedLanguagesByLanguageId = new Set<string>();
 
@@ -181,7 +182,7 @@ export class RuntimeStartupService implements vscode.Disposable {
                 void this.saveWorkspaceSessions(session.sessionId);
             }),
             this._sessionManager.onDidChangeForegroundSession((session) => {
-                if (!session) {
+                if (!session || !this._canUseForAffiliation(session)) {
                     return;
                 }
 
@@ -189,17 +190,16 @@ export class RuntimeStartupService implements vscode.Disposable {
                     session.runtimeMetadata.languageId,
                     session.runtimeMetadata,
                 );
-                if (
-                    session.sessionMetadata.sessionMode !== LanguageRuntimeSessionMode.Console ||
-                    session.runtimeMetadata.startupBehavior !==
-                        LanguageRuntimeStartupBehavior.Manual
-                ) {
-                    void this._saveRuntimeAffiliation(session.runtimeMetadata);
-                }
+                this._saveForegroundAffiliation(session);
                 void this.saveWorkspaceSessions();
             }),
             this._sessionManager.onDidDeleteRuntimeSession((sessionId) => {
                 this._disposeSessionLifecycleListeners(sessionId);
+                for (const [languageId, owner] of this._affiliatedSessionByLanguage) {
+                    if (owner === sessionId) {
+                        this._affiliatedSessionByLanguage.delete(languageId);
+                    }
+                }
                 void this.saveWorkspaceSessions(sessionId);
             }),
             this._sessionManager.onDidUpdateSessionName(() => {
@@ -313,6 +313,7 @@ export class RuntimeStartupService implements vscode.Disposable {
     }
 
     clearAffiliatedRuntime(languageId: string): void {
+        this._affiliatedSessionByLanguage.delete(languageId);
         void this._context.workspaceState.update(
             this._storageKeyForLanguage(languageId),
             undefined,
@@ -331,7 +332,11 @@ export class RuntimeStartupService implements vscode.Disposable {
 
         const activeSession = this._sessionManager.activeSession;
         return (
-            registered(activeSession?.runtimeMetadata) ??
+            registered(
+                activeSession && this._canUseForAffiliation(activeSession)
+                    ? activeSession.runtimeMetadata
+                    : undefined,
+            ) ??
             registered(this.getAffiliatedRuntimeMetadata(languageId)) ??
             registered(this._mostRecentlyStartedRuntimesByLanguageId.get(languageId)) ??
             this._runtimeManager.runtimes.find((runtime) => runtime.languageId === languageId)
@@ -536,6 +541,7 @@ export class RuntimeStartupService implements vscode.Disposable {
         await this._newFolderService.initTasksComplete.wait();
         const newFolderRuntimeMetadata = this._newFolderService.newFolderRuntimeMetadata;
         if (newFolderRuntimeMetadata) {
+            this._affiliatedSessionByLanguage.delete(newFolderRuntimeMetadata.languageId);
             await this._saveRuntimeAffiliation(newFolderRuntimeMetadata);
         }
         this._sessionManager.updateActiveLanguages();
@@ -701,6 +707,25 @@ export class RuntimeStartupService implements vscode.Disposable {
         );
     }
 
+    private _canUseForAffiliation(session: RuntimeSession): boolean {
+        return (
+            session.state !== RuntimeState.Exited &&
+            session.state !== RuntimeState.Exiting &&
+            session.state !== RuntimeState.Offline
+        );
+    }
+
+    private _saveForegroundAffiliation(session: RuntimeSession): void {
+        if (
+            session.sessionMetadata.sessionMode === LanguageRuntimeSessionMode.Console &&
+            session.runtimeMetadata.startupBehavior === LanguageRuntimeStartupBehavior.Manual
+        ) {
+            return;
+        }
+        this._affiliatedSessionByLanguage.set(session.runtimeMetadata.languageId, session.sessionId);
+        void this._saveRuntimeAffiliation(session.runtimeMetadata);
+    }
+
     private async _saveRuntimeAffiliation(metadata: LanguageRuntimeMetadata): Promise<void> {
         if (!metadata || !metadata.languageId) {
             return;
@@ -726,23 +751,28 @@ export class RuntimeStartupService implements vscode.Disposable {
 
     private _attachSessionLifecycleListeners(session: RuntimeSession): void {
         const sessionId = session.sessionId;
-        if (this._sessionLifecycleDisposables.has(sessionId)) {
-            return;
-        }
-
+        // A restored session can reuse the id with a different event source.
+        this._disposeSessionLifecycleListeners(sessionId);
         const disposables: vscode.Disposable[] = [];
 
         disposables.push(
             session.onDidChangeRuntimeState((newState) => {
-                if (newState === RuntimeState.Exiting) {
-                    const affiliated = this._getAffiliatedRuntime(
-                        session.runtimeMetadata.languageId,
-                    );
-                    if (affiliated?.metadata.runtimeId === session.runtimeMetadata.runtimeId) {
-                        void this._context.workspaceState.update(
-                            this._storageKeyForLanguage(session.runtimeMetadata.languageId),
-                            undefined,
-                        );
+                const { languageId, runtimeId } = session.runtimeMetadata;
+                if (
+                    newState === RuntimeState.Ready &&
+                    this._sessionManager.foregroundSession?.sessionId === sessionId
+                ) {
+                    // A restart in the foreground need not cause a selection change.
+                    this._saveForegroundAffiliation(session);
+                }
+                if (
+                    newState === RuntimeState.Exiting &&
+                    this._affiliatedSessionByLanguage.get(languageId) === sessionId
+                ) {
+                    if (this._getAffiliatedRuntime(languageId)?.metadata.runtimeId === runtimeId) {
+                        this.clearAffiliatedRuntime(languageId);
+                    } else {
+                        this._affiliatedSessionByLanguage.delete(languageId);
                     }
                 }
 
@@ -1239,7 +1269,7 @@ export class RuntimeStartupService implements vscode.Disposable {
     }
 
     private _isSessionRestorable(session: RuntimeSession): boolean {
-        if (session.hasUnconfirmedShutdown) {
+        if (session.hasUnconfirmedShutdown || session.isDisconnected) {
             return true;
         }
         return (
