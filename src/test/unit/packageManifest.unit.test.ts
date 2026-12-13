@@ -116,7 +116,7 @@ suite('[Unit] Supervisor package manifest', () => {
             'onWebviewPanel:positronPlotEditor',
         ]);
         assert.deepStrictEqual(packageJson.workspaces, ['webview']);
-        assert.strictEqual(packageJson.positron?.binaryDependencies?.kallichore, '0.1.71');
+        assert.strictEqual(packageJson.positron?.binaryDependencies?.kallichore, '0.1.79');
         assert.strictEqual(packageJson.positron?.binaryDependencies?.ark, undefined);
         assert.match(
             packageJson.positron?.binaryChecksums?.kallichore?.['linux-x64'] ?? '',

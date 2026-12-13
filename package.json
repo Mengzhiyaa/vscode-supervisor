@@ -67,17 +67,17 @@
   },
   "positron": {
     "binaryDependencies": {
-      "kallichore": "0.1.71"
+      "kallichore": "0.1.79"
     },
     "binaryChecksums": {
       "kallichore": {
-        "darwin-arm64": "sha256:67d0ca8d7711b5a935a0588a421f78c6940d8cb79db9df97aff8929244fccd4b",
-        "darwin-universal": "sha256:584a8a917bdd28758aa45028b739616c190c303f28bc15df7f1f39bb1f07369e",
-        "darwin-x64": "sha256:aaedbd4299aa21599041507a7a3ee8ac979d1f71da12c70e5f17fceabeb95031",
-        "linux-arm64": "sha256:1a873c439bea3e12e24fc8f0606456ad449d7128176ffd3da1ac0d3d94282d21",
-        "linux-x64": "sha256:7886e3d056aaf417b687749cf2275d9eda4a629b62c57243ff4295eaf205a21a",
-        "windows-arm64": "sha256:761425d23a992febc2f8b8d2a36f19ef516016070fa978f8ebddd8cb1fd67307",
-        "windows-x64": "sha256:0440a7214c33460454cd6a7891ad478b6d7e7ece36f25ec09f0264beee62dce0"
+        "darwin-arm64": "sha256:e1543820460499db52c04a23a3a4ebbb29ebbcc9a0e13291259b1a820166295a",
+        "darwin-universal": "sha256:a99adae6f79906021ad6c77d7e8fbebf3a7f37fa6983751890fc2742a528feb8",
+        "darwin-x64": "sha256:463496e38b0e0d64d45d39e122f36786402de3d49e2a137020d5d352f63e152e",
+        "linux-arm64": "sha256:226ba70d37dac326cfc266870171e3c21cf406c9dca717be3a4472e040e307ec",
+        "linux-x64": "sha256:0ebb0dd1322f22c8abc4d1c4e2dd4d8106af738785e27d55a2c74214ed8132ac",
+        "windows-arm64": "sha256:9c6ca3db3084daa3e43b3c343a5790d93a4133b52e5dab02aee03f35f2c73717",
+        "windows-x64": "sha256:2421580edd4a8781d0e63aab0602d4b3b46073502a038e6445ad4115df8ac383"
       }
     }
   },
