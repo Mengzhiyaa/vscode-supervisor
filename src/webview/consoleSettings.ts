@@ -1,5 +1,5 @@
 import type { WorkspaceConfiguration } from 'vscode';
-import type { ConsoleEditorSettings } from '../rpc/webview/console';
+import type { ConsoleEditorSettings, ConsoleInlineSuggestions } from '../rpc/webview/console';
 
 export interface InspectableConfigValue<T> {
     defaultValue?: T;
@@ -111,6 +111,19 @@ export function resolveConsoleEditorSettings(
                 : true,
         },
         suggest: config.get<ConsoleEditorSettings['suggest']>('suggest', {}),
+    };
+}
+
+export function resolveInlineSuggestions(config: WorkspaceConfiguration): ConsoleInlineSuggestions {
+    const mode = config.get<string>('console.inlineSuggestions', 'historyAndFiles');
+    const integer = (key: string, fallback: number, min: number, max: number) =>
+        Math.trunc(clampFiniteNumber(config.get<number>(key), fallback, min, max));
+    return {
+        mode: mode === 'historyAndFiles' || mode === 'history' ? mode : 'off',
+        suggestNextCommand: config.get('console.suggestNextCommand', true),
+        minCharacters: integer('console.inlineSuggestionsMinCharacters', 3, 1, 10),
+        maxLines: integer('console.inlineSuggestionsMaxLines', 3, 1, Number.MAX_SAFE_INTEGER),
+        delay: integer('console.inlineSuggestionsDelay', 50, 50, 5000),
     };
 }
 

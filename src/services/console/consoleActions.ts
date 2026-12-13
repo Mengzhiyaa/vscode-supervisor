@@ -6,7 +6,7 @@
 import { getErrorMessage } from '../../shared/errors';
 import * as vscode from 'vscode';
 import type { Utf8Location } from '../../api';
-import { CoreCommandIds, InternalCommandIds } from '../../coreCommandIds';
+import { CoreCommandIds, CoreConfigurationKeys, InternalCommandIds } from '../../coreCommandIds';
 import { PositronConsoleService } from './consoleService';
 import { EditorCodeSubmissionService } from './editorCodeSubmission';
 import {
@@ -288,6 +288,20 @@ export function registerConsoleActions(
             },
         ),
     );
+
+    for (const [command, enabled] of [
+        [CoreCommandIds.consoleShowTabs, true],
+        [CoreCommandIds.consoleHideTabs, false],
+    ] as const) {
+        disposables.push(vscode.commands.registerCommand(command, () => {
+            const settings = vscode.workspace.getConfiguration();
+            const key = CoreConfigurationKeys.consoleTabsEnabled;
+            const target = settings.inspect(key)?.workspaceValue === undefined
+                ? vscode.ConfigurationTarget.Global
+                : vscode.ConfigurationTarget.Workspace;
+            return settings.update(key, enabled, target);
+        }));
+    }
 
     // Clear Console (Ctrl+L)
     disposables.push(

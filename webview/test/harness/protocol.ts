@@ -59,6 +59,8 @@ export interface SessionInfo {
 }
 
 export interface ConsoleSettings {
+    tabsEnabled?: boolean;
+    inlineSuggestions?: import('../../../src/rpc/webview/console').ConsoleInlineSuggestions;
     scrollbackSize: number;
     fontFamily: string;
     fontSize: number;
@@ -218,6 +220,8 @@ export const ConsoleMethods = {
     toggleWordWrap: 'console/toggleWordWrap',
     toggleTrace: 'console/toggleTrace',
     replyPrompt: 'console/replyPrompt',
+    getInlineSuggestions: 'console/getInlineSuggestions',
+    setTabsEnabled: 'console/setTabsEnabled',
     getSettings: 'console/getSettings',
     setShowResourceMonitor: 'console/setShowResourceMonitor',
     requestFullState: 'console/requestFullState',

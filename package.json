@@ -271,6 +271,16 @@
         "category": "Supervisor Console"
       },
       {
+        "command": "supervisor.console.hideTabs",
+        "title": "%supervisor.console.hideTabs.title%",
+        "category": "Supervisor Console"
+      },
+      {
+        "command": "supervisor.console.showTabs",
+        "title": "%supervisor.console.showTabs.title%",
+        "category": "Supervisor Console"
+      },
+      {
         "command": "supervisor.console.clearInputHistory",
         "title": "Clear Input History",
         "category": "Supervisor Console"
@@ -809,6 +819,14 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "supervisor.console.hideTabs",
+          "when": "config.supervisor.console.tabs.enabled"
+        },
+        {
+          "command": "supervisor.console.showTabs",
+          "when": "!config.supervisor.console.tabs.enabled"
+        },
         {
           "command": "supervisor.console.cancelCodeSubmission",
           "when": "supervisor.editorCodeSubmissionPending"
@@ -1391,6 +1409,46 @@
           "minimum": 1,
           "maximum": 10,
           "description": "%supervisor.console.quickSuggestionsMinimumLength.description%"
+        },
+        "supervisor.console.tabs.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "%supervisor.console.tabs.enabled.description%"
+        },
+        "supervisor.console.inlineSuggestions": {
+          "type": "string",
+          "default": "historyAndFiles",
+          "enum": [
+            "historyAndFiles",
+            "history",
+            "off"
+          ],
+          "description": "%supervisor.console.inlineSuggestions.description%"
+        },
+        "supervisor.console.suggestNextCommand": {
+          "type": "boolean",
+          "default": true,
+          "description": "%supervisor.console.suggestNextCommand.description%"
+        },
+        "supervisor.console.inlineSuggestionsMaxLines": {
+          "type": "integer",
+          "default": 3,
+          "minimum": 1,
+          "description": "%supervisor.console.inlineSuggestionsMaxLines.description%"
+        },
+        "supervisor.console.inlineSuggestionsMinCharacters": {
+          "type": "integer",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 10,
+          "description": "%supervisor.console.inlineSuggestionsMinCharacters.description%"
+        },
+        "supervisor.console.inlineSuggestionsDelay": {
+          "type": "integer",
+          "default": 50,
+          "minimum": 50,
+          "maximum": 5000,
+          "description": "%supervisor.console.inlineSuggestionsDelay.description%"
         },
         "supervisor.console.tabSuggest": {
           "type": "string",

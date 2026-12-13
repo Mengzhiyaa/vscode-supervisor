@@ -32,6 +32,7 @@
         showResourceMonitor = true,
         fileIconThemeSettingsId = undefined,
         onSelectSession,
+        onHideTabs,
         onDeleteSession,
         onRenameSession,
         onToggleResourceMonitor,
@@ -43,6 +44,7 @@
         resourceUsageBySession: Map<string, any>;
         showResourceMonitor: boolean;
         fileIconThemeSettingsId?: string;
+        onHideTabs: () => void;
         onSelectSession: (sessionId: string) => void;
         onDeleteSession: (sessionId: string) => Promise<void>;
         onRenameSession: (sessionId: string, newName: string) => void;
@@ -158,6 +160,7 @@
             {width}
             resourceUsageHistory={resourceUsageBySession.get(session.id) || []}
             {showResourceMonitor}
+            {onHideTabs}
             {fileIconThemeSettingsId}
             onSelect={() => handleSelectSession(session.id)}
             onDelete={() => handleDeleteSession(session.id)}

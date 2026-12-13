@@ -145,6 +145,7 @@
 
     function setHistoryBrowserActive(value: boolean): void {
         historyBrowserActive = value;
+        if (value) codeEditorWidget?.trigger('console', 'editor.action.inlineSuggest.hide', {});
         historyBrowserContext?.set(value);
     }
 
@@ -375,6 +376,11 @@
             strings: 'off' as const,
         };
         return {
+            inlineSuggest: {
+                enabled: !!settings.inlineSuggestions && settings.inlineSuggestions.mode !== 'off',
+                mode: 'prefix',
+                suppressInSnippetMode: true,
+            },
             quickSuggestionsDelay: 250,
             suggestOnTriggerCharacters: true,
             acceptSuggestionOnEnter: 'on',
@@ -477,6 +483,7 @@
 
         if (previousState !== 'ready' && consoleState === 'ready') {
             void maybeExecuteDeferredCode();
+            triggerNextCommand();
         }
     });
 
@@ -1032,6 +1039,10 @@
                 }
 
                 currentCodeFragment = undefined;
+                // A busy kernel may leave signature help pending throughout execution.
+                if (codeEditorWidget.getModel() === submissionModel) {
+                    codeEditorWidget.trigger('console', 'closeParameterHints', null);
+                }
                 submissionModel.setValue('');
                 resubmitQueuedRef.current = false;
 
@@ -1238,6 +1249,7 @@
             });
 
             editorHost.setEditor(codeEditorWidget);
+            disposables.push(registerInlineSuggestions(codeEditorWidget));
             const suggestions = configureConsoleSuggestions(
                 codeEditorWidget,
                 () => historyBrowserActive,
@@ -1334,6 +1346,7 @@
                         onActivate(editorHost.getActiveSessionId() || currentSessionId());
                     }
                     scheduleScrollInputIntoView();
+                    triggerNextCommand();
                 }),
             );
 
@@ -1542,6 +1555,61 @@
 
         applyConsoleEditorSettings(currentConsoleSettings);
     });
+
+    function triggerNextCommand() {
+        if (stateRef.current === 'ready' && activeRef.current && !hidden &&
+            consoleSettings.inlineSuggestions?.suggestNextCommand &&
+            consoleSettings.inlineSuggestions.mode !== 'off' &&
+            codeEditorWidget?.hasTextFocus() && codeEditorWidget.getModel()?.getValueLength() === 0) {
+            codeEditorWidget.trigger('console', 'editor.action.inlineSuggest.trigger', {});
+        }
+    }
+
+    function registerInlineSuggestions(editor: monaco.editor.IStandaloneCodeEditor) {
+        return monaco.languages.registerInlineCompletionsProvider({ scheme: 'inmemory' }, {
+            get debounceDelayMs() {
+                return consoleSettings.inlineSuggestions?.delay ?? 50;
+            },
+            async provideInlineCompletions(model, position, _context, token) {
+                const options = consoleSettings.inlineSuggestions;
+                const target = editorHost.getActiveSessionId();
+                if (!connection || !target || target !== sessionId || !options || options.mode === 'off' ||
+                    model !== editor.getModel() || !editor.hasTextFocus() || !activeRef.current ||
+                    hidden || historyBrowserActive || stateRef.current !== 'ready' ||
+                    editor.getSelections()?.length !== 1 || !editor.getSelection()?.isEmpty() ||
+                    token.isCancellationRequested) return;
+
+                const range = model.getFullModelRange();
+                const prefix = model.getValueInRange(
+                    new monaco.Range(1, 1, position.lineNumber, position.column),
+                    monaco.editor.EndOfLinePreference.LF,
+                );
+                if (prefix.trim().length < options.minCharacters && !options.suggestNextCommand) return;
+                const version = model.getVersionId();
+                const source = new CancellationTokenSource();
+                const subscription = token.onCancellationRequested(() => source.cancel());
+                try {
+                    const values = await connection.sendRequest<string[]>(
+                        'console/getInlineSuggestions', { sessionId: target, prefix }, source.token,
+                    );
+                    if (token.isCancellationRequested || editor.getModel() !== model ||
+                        model.isDisposed() || model.getVersionId() !== version ||
+                        target !== sessionId || target !== editorHost.getActiveSessionId() ||
+                        !activeRef.current || !editor.hasTextFocus() ||
+                        hidden || historyBrowserActive || stateRef.current !== 'ready' ||
+                        options !== consoleSettings.inlineSuggestions || !values?.length) return;
+                    return { items: values.map((insertText) => ({ insertText, range })) };
+                } catch {
+                    // Disposing the model or its RPC connection also cancels pending requests.
+                    return;
+                } finally {
+                    subscription.dispose();
+                    source.dispose();
+                }
+            },
+            disposeInlineCompletions() {},
+        });
+    }
 
     function shouldTriggerSuggestOnTab(): boolean {
         if (!codeEditorWidget) return false;

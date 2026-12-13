@@ -44,6 +44,7 @@
         onDelete,
         onRename,
         onSessionNameHiddenChange = () => {},
+        onHideTabs,
         onToggleResourceMonitor = () => {},
     }: {
         session: SessionInfo;
@@ -57,6 +58,7 @@
         onDelete: () => Promise<void>;
         onRename: (newName: string) => void;
         onSessionNameHiddenChange?: (sessionId: string, hidden: boolean) => void;
+        onHideTabs: () => void;
         onToggleResourceMonitor?: () => void;
     } = $props();
 
@@ -120,6 +122,10 @@
             onSelected: () => {
                 void deleteSession();
             },
+        },
+        {
+            label: localize('console.hideTabs', 'Hide Tabs'),
+            onSelected: onHideTabs,
         },
         {
             label: showResourceMonitorLabel,
