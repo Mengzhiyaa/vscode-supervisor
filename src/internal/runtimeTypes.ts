@@ -203,6 +203,7 @@ export interface LanguageRuntimeClearOutput extends LanguageRuntimeMessage {
 export interface LanguageRuntimeUpdateOutput extends LanguageRuntimeMessage {
     kind: RuntimeOutputKind;
     data: Record<string, unknown>;
+    outputMetadata?: Record<string, unknown>;
     output_id: string;
 }
 

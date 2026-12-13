@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import * as vscode from 'vscode';
-import { RuntimeOutputKind } from '../../internal/runtimeTypes';
+import { LanguageRuntimeMessageType, RuntimeOutputKind } from '../../internal/runtimeTypes';
 import type { RuntimeRenderedOutput } from '../../api';
 import { PositronPreviewService } from '../../services/preview';
 import {
@@ -437,7 +437,7 @@ suite('[Unit] P0 rich output and compatibility contracts', () => {
         emitter.dispose();
     });
 
-    test('does not promote Jupyter comm_close to a runtime message', () => {
+    test('forwards managed comm_close with its payload, metadata and parent', () => {
         const emitter = new RuntimeMessageEmitter();
         const received: any[] = [];
         const listener = emitter.event((message) => received.push(message));
@@ -462,10 +462,17 @@ suite('[Unit] P0 rich output and compatibility contracts', () => {
             buffers: [],
         });
 
-        // Positron's supervisor handles unmanaged comm closures locally and
-        // does not translate managed Jupyter comm_close packets into runtime
-        // CommClosed messages.
-        assert.deepStrictEqual(received, []);
+        assert.deepStrictEqual(received, [{
+            id: header.msg_id,
+            event_clock: 0,
+            parent_id: 'comm-open-1',
+            when: header.date,
+            type: LanguageRuntimeMessageType.CommClosed,
+            comm_id: 'data-explorer-1',
+            data: { reason: 'binding-changed' },
+            metadata: { reason: 'backend-closed' },
+            buffers: [],
+        }]);
         listener.dispose();
         emitter.dispose();
     });

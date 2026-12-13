@@ -288,7 +288,7 @@ export interface EvaluateCodeResult {
 }
 
 /**
- * Information about how a runtime session was launched.
+ * Redacted launch details for display only. Never use these to start a session.
  */
 export interface RuntimeLaunchInfo {
     /** The command line used to start the kernel */

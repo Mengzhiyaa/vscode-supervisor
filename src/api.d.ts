@@ -456,6 +456,8 @@ export interface RuntimeClearOutputMessage extends RuntimeProtocolMessage {
 export interface RuntimeUpdateOutputMessage extends RuntimeProtocolMessage {
     kind: string;
     data: Record<string, unknown>;
+    /** MIME-specific display metadata supplied with this update. */
+    outputMetadata?: Record<string, unknown>;
     output_id: string;
 }
 export interface RuntimeIPyWidgetMessage extends RuntimeProtocolMessage {

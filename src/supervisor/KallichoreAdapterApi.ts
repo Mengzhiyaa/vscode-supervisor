@@ -29,6 +29,7 @@ import { KallichoreInstances } from './KallichoreInstances';
 import { DapComm } from './DapComm';
 import { HandshakeSocket } from './HandshakeSocket';
 import { formatRawSupervisorLine } from '../logging/logSinks';
+import { redactLaunchText } from './launchDiagnostics';
 import {
     SupervisorProcessLease,
     launchSupervisorProcess,
@@ -407,7 +408,7 @@ export class KCApi implements PositronSupervisorApi {
     }
 
     private _logDetailedError(prefix: string, error: unknown): void {
-        this.log(`${prefix}: ${summarizeError(error)}`, vscode.LogLevel.Error);
+        this.log(redactLaunchText(`${prefix}: ${summarizeError(error)}`), vscode.LogLevel.Error);
 
         if (!error || typeof error !== 'object') {
             return;
@@ -415,15 +416,15 @@ export class KCApi implements PositronSupervisorApi {
 
         const candidate = error as { stack?: unknown; cause?: unknown };
         if (typeof candidate.stack === 'string' && candidate.stack.trim().length > 0) {
-            this.log(`Stack trace: ${candidate.stack}`, vscode.LogLevel.Debug);
+            this.log(redactLaunchText(`Stack trace: ${candidate.stack}`), vscode.LogLevel.Debug);
         }
 
         if (candidate.cause !== undefined) {
-            this.log(`Caused by: ${summarizeError(candidate.cause)}`, vscode.LogLevel.Debug);
+            this.log(redactLaunchText(`Caused by: ${summarizeError(candidate.cause)}`), vscode.LogLevel.Debug);
             if (candidate.cause && typeof candidate.cause === 'object') {
                 const cause = candidate.cause as { stack?: unknown };
                 if (typeof cause.stack === 'string' && cause.stack.trim().length > 0) {
-                    this.log(`Cause stack trace: ${cause.stack}`, vscode.LogLevel.Debug);
+                    this.log(redactLaunchText(`Cause stack trace: ${cause.stack}`), vscode.LogLevel.Debug);
                 }
             }
         }
@@ -610,11 +611,9 @@ export class KCApi implements PositronSupervisorApi {
         const showTerminal = config.get<boolean>('showTerminal', false);
         const startupTimeout = config.get<number>('startupTimeout', 10) * 1000;
 
-        // Create a temporary file with a random name to use for logs
-        const logFile = path.join(os.tmpdir(), `kallichore-${sessionId}.log`);
-
-        // Create a second file to capture the server's stdout and stderr
-        const outFile = path.join(os.tmpdir(), `kallichore-${sessionId}.out.log`);
+        const logDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kallichore-'));
+        const logFile = path.join(logDir, 'server.log');
+        const outFile = path.join(logDir, 'server.out.log');
 
         const shellArgs = [shellPath];
 
@@ -675,14 +674,21 @@ export class KCApi implements PositronSupervisorApi {
         // launcher's lease survives a reload and reclaims an unclaimed default
         // server after the reconnection grace period.
         this._processLease?.dispose();
-        const launched = launchSupervisorProcess(
-            this._context.extensionPath,
-            shellArgs,
-            outFile,
-            () => !this.serverSharesApplicationLifetime(),
-            (error) =>
-                this.log(`Supervisor launcher: ${getErrorMessage(error)}`, vscode.LogLevel.Warning),
-        );
+        let launched: ReturnType<typeof launchSupervisorProcess>;
+        try {
+            await fs.promises.writeFile(logFile, '', { mode: 0o600, flag: 'wx' });
+            launched = launchSupervisorProcess(
+                this._context.extensionPath,
+                shellArgs,
+                outFile,
+                () => !this.serverSharesApplicationLifetime(),
+                (error) =>
+                    this.log(`Supervisor launcher: ${getErrorMessage(error)}`, vscode.LogLevel.Warning),
+            );
+        } catch (error) {
+            await fs.promises.rm(logDir, { recursive: true, force: true }).catch(() => undefined);
+            throw error;
+        }
         this._processLease = launched.lease;
         this._launcherProcess = launched.child;
         this._terminal?.dispose();
@@ -700,12 +706,21 @@ export class KCApi implements PositronSupervisorApi {
         let processId = launched.child.pid;
         const supervisorStartTime = Date.now();
 
+        let lastOutput = '';
+        let awaitingStartup = true;
         const readServerOutput = (): string => {
             try {
                 if (fs.existsSync(outFile)) {
-                    const contents = fs.readFileSync(outFile, 'utf8');
-                    if (contents) {
-                        return `; output:\n\n${contents}`;
+                    const fd = fs.openSync(outFile, 'r');
+                    try {
+                        const size = fs.fstatSync(fd).size;
+                        const buffer = Buffer.alloc(Math.min(16 * 1024, size));
+                        const count = fs.readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+                        if (count) {
+                            return `; output:\n\n${redactLaunchText(buffer.toString('utf8', 0, count))}`;
+                        }
+                    } finally {
+                        fs.closeSync(fd);
                     }
                 }
             } catch (err) {
@@ -714,8 +729,19 @@ export class KCApi implements PositronSupervisorApi {
                     vscode.LogLevel.Warning,
                 );
             }
-            return '';
+            return lastOutput;
         };
+
+        // The detached launcher may outlive the extension host. Only reclaim
+        // its logs when it closes, retaining startup diagnostics for the poller.
+        launched.child.once('close', () => {
+            if (awaitingStartup) {
+                lastOutput = readServerOutput();
+            }
+            void fs.promises.rm(logDir, { recursive: true, force: true }).catch((error) => {
+                this.log(`Could not remove server logs: ${getErrorMessage(error)}`, vscode.LogLevel.Debug);
+            });
+        });
 
         let rejectOnExit!: (err: Error) => void;
         const processExited = new Promise<never>((_, reject) => {
@@ -851,6 +877,7 @@ export class KCApi implements PositronSupervisorApi {
             processId = serverStatus.process_id;
         }
 
+        awaitingStartup = false;
         this.reportServerVersion(serverStatus.version, shellPath);
 
         this.log(`Kallichore server started in ${Date.now() - startTime}ms`);
@@ -1284,7 +1311,7 @@ export class KCApi implements PositronSupervisorApi {
             _extra,
         );
 
-        this.log(`Creating session: ${JSON.stringify(sessionMetadata)}`, vscode.LogLevel.Debug);
+        this.log(`Creating session: ${sessionMetadata.sessionId}`, vscode.LogLevel.Debug);
 
         // Create the session on the server. We allow this to retry once if the server isn't started yet.
         let retried = false;
@@ -1324,9 +1351,9 @@ export class KCApi implements PositronSupervisorApi {
                     err,
                 );
 
-                // Rethrow the error for the caller to handle. Use a summary to
-                // unroll AggregateErrors.
-                throw new Error(summarizeError(err));
+                // This session was never published. Release its private streams and channels.
+                session.dispose();
+                throw new Error(redactLaunchText(summarizeError(err)));
             }
         }
 

@@ -13,7 +13,7 @@
       "LanguageRuntimeMessage": "export interface LanguageRuntimeMessage { id: string; parent_id: string; when: string; type: LanguageRuntimeMessageType; metadata?: Record<string, unknown>; buffers?: Array<Uint8Array>; }",
       "LanguageRuntimeOutput": "export interface LanguageRuntimeOutput extends LanguageRuntimeMessage { data: Record<string, unknown>; outputMetadata?: Record<string, unknown>; output_id?: string; }",
       "LanguageRuntimeResult": "export interface LanguageRuntimeResult extends LanguageRuntimeOutput { execution_count: number; }",
-      "LanguageRuntimeUpdateOutput": "export interface LanguageRuntimeUpdateOutput extends LanguageRuntimeMessage { data: Record<string, unknown>; output_id: string; }",
+      "LanguageRuntimeUpdateOutput": "export interface LanguageRuntimeUpdateOutput extends LanguageRuntimeMessage { data: Record<string, unknown>; output_id: string; outputMetadata?: Record<string, unknown>; }",
       "EnvironmentVariableAction": "export interface EnvironmentVariableAction { action: vscode.EnvironmentVariableMutatorType; name: string; value: string; }"
     },
     "namespaces": {

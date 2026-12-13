@@ -39,7 +39,7 @@ export class ExtHostLanguageRuntimeSessionAdapter implements vscode.Disposable {
         };
 
         this._session.log(
-            `<<< RECV ${runtimeMessage.type}: ${this._stringifyMessageContent(runtimeMessage)}`,
+            `<<< RECV ${runtimeMessage.type} ${runtimeMessage.id}`,
             vscode.LogLevel.Debug,
         );
 
@@ -70,15 +70,5 @@ export class ExtHostLanguageRuntimeSessionAdapter implements vscode.Disposable {
 
     dispose(): void {
         this._disposables.forEach((disposable) => disposable.dispose());
-    }
-
-    private _stringifyMessageContent(message: LanguageRuntimeMessage): string {
-        const content = (message as Partial<{ data: unknown }>).data ?? message;
-
-        try {
-            return JSON.stringify(content);
-        } catch {
-            return String(content);
-        }
     }
 }
