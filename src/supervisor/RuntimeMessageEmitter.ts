@@ -12,6 +12,7 @@ import { JupyterExecuteResult } from './jupyter/ExecuteRequest';
 import { JupyterDisplayData } from './jupyter/JupyterDisplayData';
 import { JupyterCommMsg } from './jupyter/JupyterCommMsg';
 import { JupyterCommOpen } from './jupyter/JupyterCommOpen';
+import { JupyterCommClose } from './jupyter/JupyterCommClose';
 import { JupyterClearOutput } from './jupyter/JupyterClearOutput';
 import { JupyterErrorReply } from './jupyter/JupyterErrorReply';
 import { JupyterStreamOutput } from './jupyter/JupyterStreamOutput';
@@ -29,6 +30,7 @@ export class RuntimeMessageEmitter implements vscode.Disposable {
     private readonly _emitter = new vscode.EventEmitter<
         | positron.LanguageRuntimeCommMessage
         | positron.LanguageRuntimeCommOpen
+        | positron.LanguageRuntimeCommClosed
         | positron.LanguageRuntimeDebugEvent
         | positron.LanguageRuntimeDebugReply
         | positron.LanguageRuntimeResult
@@ -83,6 +85,9 @@ export class RuntimeMessageEmitter implements vscode.Disposable {
                 break;
             case JupyterMessageType.CommOpen:
                 this.onCommOpen(msg, msg.content as JupyterCommOpen);
+                break;
+            case JupyterMessageType.CommClose:
+                this.onCommClose(msg, msg.content as JupyterCommClose);
                 break;
             case JupyterMessageType.DebugEvent:
                 this.onDebugEvent(msg, msg.content as positron.DebugProtocolEvent);
@@ -247,6 +252,20 @@ export class RuntimeMessageEmitter implements vscode.Disposable {
         } satisfies positron.LanguageRuntimeCommOpen);
     }
 
+    private onCommClose(message: JupyterMessage, data: JupyterCommClose): void {
+        this._emitter.fire({
+            id: message.header.msg_id,
+            event_clock: 0,
+            parent_id: message.parent_header?.msg_id,
+            when: message.header.date,
+            type: positron.LanguageRuntimeMessageType.CommClosed,
+            comm_id: data.comm_id,
+            data: data.data ?? {},
+            metadata: message.metadata,
+            buffers: message.buffers,
+        } satisfies positron.LanguageRuntimeCommClosed);
+    }
+
     /**
      * Converts a Jupyter debug event message to a LanguageRuntimeMessage and
      * emits it.
@@ -356,8 +375,6 @@ export class RuntimeMessageEmitter implements vscode.Disposable {
      * @param data The update_display_data message
      */
     private onUpdateDisplayData(message: JupyterMessage, data: JupyterUpdateDisplayData) {
-        // NOTE: We don't yet include data.metadata i.e. display metadata,
-        //       which is not the same as message.metadata.
         this._emitter.fire({
             id: message.header.msg_id,
             event_clock: 0,
@@ -367,6 +384,7 @@ export class RuntimeMessageEmitter implements vscode.Disposable {
             kind: positron.RuntimeOutputKind.Unknown,
             output_id: data.transient.display_id,
             data: data.data,
+            outputMetadata: data.metadata,
             metadata: message.metadata,
         } satisfies positron.LanguageRuntimeUpdateOutput);
     }

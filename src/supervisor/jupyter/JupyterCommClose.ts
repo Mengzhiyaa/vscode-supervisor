@@ -13,5 +13,5 @@ export interface JupyterCommClose {
     comm_id: string;
 
     /** The message payload */
-    data: object;
+    data: Record<string, unknown>;
 }
