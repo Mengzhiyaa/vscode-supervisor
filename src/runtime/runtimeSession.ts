@@ -1601,6 +1601,7 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
         startMode: RuntimeStartMode,
         hasConsole: boolean,
         activate: boolean,
+        registeredStart = false,
     ): Promise<void> {
         this.prepareSessionStart(session, startMode, activate, hasConsole);
         const readyPromise = this._waitForSessionReady(session, 10000);
@@ -1610,6 +1611,10 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
         let failed = false;
 
         const clearStartingState = () => {
+            // Restores and independent console restarts don't own a runtime-wide start.
+            if (!registeredStart) {
+                return;
+            }
             this.clearStartingSessionMaps(
                 session.sessionMetadata.sessionMode,
                 session.runtimeMetadata,
@@ -1689,7 +1694,15 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
                         failStart();
                     }
                 });
-                this._sessionLifecycleDisposables.get(session.sessionId)?.push(lateStateDisposable);
+                this._sessionLifecycleDisposables.get(session.sessionId)?.push(
+                    lateStateDisposable,
+                    new vscode.Disposable(() => {
+                        if (!finalized && !failed) {
+                            failed = true;
+                            clearStartingState();
+                        }
+                    }),
+                );
 
                 // Close the race between the state check above and listener registration.
                 if (this._isSessionUsable(session)) {
@@ -1848,7 +1861,7 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
                 sessionMetadata,
                 sessionName,
             )) as RuntimeSession;
-            await this.doStartRuntimeSession(session, startMode, hasConsole, activate);
+            await this.doStartRuntimeSession(session, startMode, hasConsole, activate, true);
             return session.sessionId;
         } catch (error) {
             this.clearStartingSessionMaps(sessionMode, runtimeMetadata, notebookUri);
@@ -1865,11 +1878,11 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
             throw new Error(`Session ${sessionId} not found`);
         }
 
-        const sessionMapKey = getSessionMapKey(
-            session.sessionMetadata.sessionMode,
-            session.runtimeMetadata.runtimeId,
-            session.sessionMetadata.notebookUri,
-        );
+        const { sessionMode, notebookUri } = session.sessionMetadata;
+        const isConsole = sessionMode === LanguageRuntimeSessionMode.Console;
+        const sessionMapKey = isConsole
+            ? JSON.stringify(['existing-console', sessionId])
+            : getSessionMapKey(sessionMode, session.runtimeMetadata.runtimeId, notebookUri);
         const existingStart = this._startingSessionsBySessionMapKey.get(sessionMapKey);
         if (existingStart) {
             await existingStart;
@@ -1879,11 +1892,9 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
         switch (session.state) {
             case RuntimeState.Uninitialized:
             case RuntimeState.Exited: {
-                this.setStartingSessionMaps(
-                    session.sessionMetadata.sessionMode,
-                    session.runtimeMetadata,
-                    session.sessionMetadata.notebookUri,
-                );
+                if (!isConsole) {
+                    this.setStartingSessionMaps(sessionMode, session.runtimeMetadata, notebookUri);
+                }
                 const startPromise = this.doStartRuntimeSession(
                     session,
                     options.startMode ??
@@ -1894,6 +1905,7 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
                         this._activeSessionsBySessionId.get(session.sessionId)?.hasConsole ??
                         true,
                     options.activate ?? true,
+                    !isConsole,
                 )
                     .then(() => session.sessionId)
                     .finally(() => {
@@ -2298,25 +2310,49 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
     }
 
     private async _restartSession(session: RuntimeSession, interrupt?: boolean): Promise<void> {
-        const state = session.state;
-        const sessionMapKey = getSessionMapKey(
-            session.sessionMetadata.sessionMode,
-            session.runtimeMetadata.runtimeId,
-            session.sessionMetadata.notebookUri,
-        );
-        const existingStart = this._startingSessionsBySessionMapKey.get(sessionMapKey);
-        if (existingStart) {
-            await existingStart;
-            return;
-        }
-
-        if (interrupt && state === RuntimeState.Busy) {
-            const interrupted = await this._promptToInterruptSession(session, 'restart');
-            if (!interrupted) {
+        if (interrupt && session.state === RuntimeState.Busy) {
+            if (!(await this._promptToInterruptSession(session, 'restart'))) {
                 return;
             }
         }
 
+        const { sessionMode, notebookUri } = session.sessionMetadata;
+        if (sessionMode === LanguageRuntimeSessionMode.Notebook && notebookUri) {
+            if (
+                session.state === RuntimeState.Starting ||
+                session.state === RuntimeState.Initializing ||
+                session.state === RuntimeState.Restarting
+            ) {
+                await this._waitForSessionReady(session, 10000);
+                return;
+            }
+            // A kernel switch may be starting another runtime for the same notebook.
+            const key = getNotebookSessionMapKey(notebookUri);
+            for (;;) {
+                const starting = this._startingNotebooksByNotebookUri.get(key);
+                if (!starting) {
+                    break;
+                }
+                const pending = this._startingSessionsBySessionMapKey.get(
+                    getSessionMapKey(sessionMode, starting.runtimeId, notebookUri),
+                );
+                if (!pending) {
+                    // A late start is still waiting for a ready event.
+                    return;
+                }
+                // A failed switch can leave the original session in charge.
+                await pending.catch(() => undefined);
+            }
+            const owner = this.getNotebookSessionForNotebookUri(notebookUri);
+            if (owner && owner !== session) {
+                return;
+            }
+        }
+        if (this._sessions.get(session.sessionId) !== session) {
+            return;
+        }
+
+        const state = session.state;
         switch (state) {
             case RuntimeState.Uninitialized:
             case RuntimeState.Exited:
@@ -2331,35 +2367,41 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
             case RuntimeState.Ready:
             case RuntimeState.Idle:
             case RuntimeState.Busy: {
-                this.setStartingSessionMaps(
-                    session.sessionMetadata.sessionMode,
-                    session.runtimeMetadata,
-                    session.sessionMetadata.notebookUri,
-                );
-                const restartPromise = (async () => {
+                const restart = async () => {
                     await session.restart(session.workingDirectory);
                     await this._waitForSessionReady(session, 10000);
-                    this.restoreSessionMapsAfterRestart(session);
-                    return session.sessionId;
-                })().finally(() => {
-                    if (
-                        this._startingSessionsBySessionMapKey.get(sessionMapKey) === restartPromise
-                    ) {
-                        this._startingSessionsBySessionMapKey.delete(sessionMapKey);
+                    if (this._sessions.get(session.sessionId) === session) {
+                        this.restoreSessionMapsAfterRestart(session);
                     }
-                    this.clearStartingSessionMaps(
-                        session.sessionMetadata.sessionMode,
-                        session.runtimeMetadata,
-                        session.sessionMetadata.notebookUri,
-                    );
+                    return session.sessionId;
+                };
+                if (sessionMode === LanguageRuntimeSessionMode.Console) {
+                    // Concurrent requests for this session already share _restartingSessionPromises.
+                    await restart();
+                    return;
+                }
+
+                const sessionMapKey = getSessionMapKey(
+                    sessionMode,
+                    session.runtimeMetadata.runtimeId,
+                    notebookUri,
+                );
+                this.setStartingSessionMaps(sessionMode, session.runtimeMetadata, notebookUri);
+                const restartPromise = restart().finally(() => {
+                    if (this._startingSessionsBySessionMapKey.get(sessionMapKey) === restartPromise) {
+                        this._startingSessionsBySessionMapKey.delete(sessionMapKey);
+                        this.clearStartingSessionMaps(sessionMode, session.runtimeMetadata, notebookUri);
+                    }
                 });
                 this._startingSessionsBySessionMapKey.set(sessionMapKey, restartPromise);
                 await restartPromise;
                 return;
             }
 
+            case RuntimeState.Initializing:
             case RuntimeState.Starting:
             case RuntimeState.Restarting:
+                await this._waitForSessionReady(session, 10000);
                 return;
 
             default:
@@ -2743,13 +2785,6 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
         this._recentConsoleSessionIds.delete(sessionId);
         this._restoredSessionIds.delete(sessionId);
         this._restartingSessionPromises.delete(sessionId);
-        this._startingSessionsBySessionMapKey.delete(
-            getSessionMapKey(
-                session.sessionMetadata.sessionMode,
-                session.runtimeMetadata.runtimeId,
-                notebookUri,
-            ),
-        );
 
         if (notebookUri) {
             this._shuttingDownNotebookSessionsByNotebookUri.delete(
@@ -2881,10 +2916,6 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
         runtimeMetadata: LanguageRuntimeMetadata,
         notebookUri?: vscode.Uri,
     ): void {
-        this._startingSessionsBySessionMapKey.delete(
-            getSessionMapKey(sessionMode, runtimeMetadata.runtimeId, notebookUri),
-        );
-
         if (sessionMode === LanguageRuntimeSessionMode.Console) {
             this._startingConsolesByRuntimeId.delete(runtimeMetadata.runtimeId);
             return;
@@ -2932,9 +2963,10 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
             session.sessionMetadata.sessionMode === LanguageRuntimeSessionMode.Notebook &&
             session.sessionMetadata.notebookUri
         ) {
-            this._notebookSessionsByNotebookUri.delete(
-                getNotebookSessionMapKey(session.sessionMetadata.notebookUri),
-            );
+            const key = getNotebookSessionMapKey(session.sessionMetadata.notebookUri);
+            if (this._notebookSessionsByNotebookUri.get(key) === session) {
+                this._notebookSessionsByNotebookUri.delete(key);
+            }
         }
     }
 

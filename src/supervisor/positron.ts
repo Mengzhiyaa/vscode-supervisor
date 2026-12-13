@@ -560,6 +560,36 @@ export const methods = {
                     return resultReply(null);
                 }
 
+                case 'select_file': {
+                    const values = readParams(methodName, params);
+                    const title = readStringParam(methodName, values, 'title');
+                    if (typeof values.existing !== 'boolean') {
+                        throw new PositronCompatibilityError(
+                            "Expected boolean param 'existing' for 'select_file'",
+                            RuntimeMethodErrorCode.InvalidParams,
+                        );
+                    }
+                    let directory = values.default_dir == null
+                        ? undefined
+                        : readStringParam(methodName, values, 'default_dir');
+                    if (directory === undefined) {
+                        const session = await getSessionForCall(options);
+                        directory = session?.dynState?.currentWorkingDirectory ??
+                            session?.metadata?.workingDirectory;
+                    }
+                    const defaultUri = directory ? vscode.Uri.file(directory) : undefined;
+                    const selected = values.existing
+                        ? (await vscode.window.showOpenDialog({
+                              title,
+                              defaultUri,
+                              canSelectFiles: true,
+                              canSelectFolders: false,
+                              canSelectMany: false,
+                          }))?.[0]
+                        : await vscode.window.showSaveDialog({ title, defaultUri });
+                    return resultReply(selected?.fsPath ?? null);
+                }
+
                 case 'show_prompt':
                 case 'ask_for_password': {
                     const values = readParams(methodName, params);

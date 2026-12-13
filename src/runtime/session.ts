@@ -225,6 +225,7 @@ export class RuntimeSession implements vscode.Disposable {
     private _disposed = false;
     private _detachingForExtensionHostShutdown = false;
     private _unconfirmedShutdown = false;
+    private _offlineExitReason?: RuntimeExitReason;
 
     /** Event clock of the last processed runtime event. */
     private _eventClock = 0;
@@ -394,6 +395,19 @@ export class RuntimeSession implements vscode.Disposable {
         return this._unconfirmedShutdown && this._state !== RuntimeState.Exited;
     }
 
+    /** Only an owned kernel waiting for reconnection belongs in recovery state. */
+    get isDisconnected(): boolean {
+        if (this._state !== RuntimeState.Offline) {
+            return false;
+        }
+        if (this._offlineExitReason !== undefined) {
+            // A transfer hands ownership to another window.
+            return this._offlineExitReason === RuntimeExitReason.ExtensionHost;
+        }
+        const connection = this._localSupervisor?.getSessionConnectionInfo(this.sessionId);
+        return !!connection && (connection.canReconnect || connection.reconnecting);
+    }
+
     get created(): number {
         return this._created;
     }
@@ -454,6 +468,10 @@ export class RuntimeSession implements vscode.Disposable {
     updateWorkingDirectory(directory: string): void {
         this._workingDirectory = directory;
         this.dynState.currentWorkingDirectory = directory;
+        // The kernel has its own copy of the dynamic state for reverse UI requests.
+        if (this._kernel?.dynState) {
+            this._kernel.dynState.currentWorkingDirectory = directory;
+        }
         this.log(`Working directory changed: ${directory}`, vscode.LogLevel.Debug);
         this._workingDirectoryEmitter.fire(directory);
     }
@@ -509,6 +527,7 @@ export class RuntimeSession implements vscode.Disposable {
                 // Positron-style state logging: State: idle => busy (reason)
                 this.log(`State: ${previousState} => ${state}`, vscode.LogLevel.Debug);
                 previousState = state;
+                this._offlineExitReason = undefined;
                 this._state = state;
 
                 const clock = this.nextEventClock();
@@ -525,6 +544,7 @@ export class RuntimeSession implements vscode.Disposable {
 
         this._disposables.push(
             kernel.onDidEndSession((exit) => {
+                this._offlineExitReason = exit.reason;
                 this._pendingExecutionIds.clear();
                 this.log(
                     `Session ended: exit_code=${exit.exit_code}, reason=${exit.reason}`,
