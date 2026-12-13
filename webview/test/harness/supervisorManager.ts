@@ -21,7 +21,7 @@ export function registerSupervisorManagerMock(backend: MockWebviewBackend): void
             pid: 4200,
             transport: 'socket',
             reachable: true,
-            version: '0.1.71',
+            version: '0.1.79',
             uptimeSeconds: 7200,
             sessionCount: 2,
             busy: false,
@@ -119,7 +119,7 @@ export function registerSupervisorManagerMock(backend: MockWebviewBackend): void
     let selectedId = instances[0].id;
     const state = (): SupervisorManagerState => ({
         revision: ++revision,
-        expectedVersion: '0.1.71',
+        expectedVersion: '0.1.79',
         trusted: true,
         mcpEnabled: true,
         instances: instances.map(
