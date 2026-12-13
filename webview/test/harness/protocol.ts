@@ -280,6 +280,7 @@ export const VariablesMethods = {
 
 export const PlotsMethods = {
     ready: 'plots/ready',
+    locatePoint: 'plots/locatePoint',
     list: 'plots/list',
     render: 'plots/render',
     getCachedRender: 'plots/getCachedRender',
@@ -307,6 +308,7 @@ export const PlotsMethods = {
     openDarkFilterSettings: 'plots/openDarkFilterSettings',
     closeAuxPanel: 'plots/closeAuxPanel',
     save: 'plots/save',
+    renderForCopy: 'plots/renderForCopy',
     copy: 'plots/copy',
     added: 'plots/added',
     selectedChanged: 'plots/selectedChanged',

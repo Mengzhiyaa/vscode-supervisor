@@ -1,3 +1,6 @@
+// Plot backend JSON-RPC error forwarded to the requesting view.
+export const PLOT_TOO_SMALL = -32001;
+
 export enum ZoomLevel {
     Fit = 0,
     Fifty = 0.5,

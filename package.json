@@ -1316,6 +1316,12 @@
           ],
           "description": "Controls dark-theme filtering for plots."
         },
+        "plots.saveResolutions": {
+          "type": "array",
+          "items": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
+          "default": [1, 2, 3],
+          "description": "%plots.saveResolutions.description%"
+        },
         "plots.freezeSlowPlots": {
           "type": "boolean",
           "default": true,

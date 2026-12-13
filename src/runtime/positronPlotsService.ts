@@ -35,7 +35,7 @@ import {
 } from './runtimeOutputKind';
 import { RuntimeSession } from './session';
 import { RuntimeSessionService } from './runtimeSession';
-import { type LanguageRuntimeMessageCommOpen, RuntimeClientType } from '../internal/runtimeTypes';
+import { type LanguageRuntimeMessageCommOpen, RuntimeClientType, RuntimeState } from '../internal/runtimeTypes';
 import { parseDarkFilter, parseHistoryPolicy, parseHistoryPosition } from '../shared/plots';
 import {
     type IPositronPlotsService,
@@ -351,7 +351,7 @@ export class PositronPlotsService implements IPositronPlotsService, vscode.Dispo
         // Listen for plot selection and update selected plot ID
         this._disposables.push(
             this._onDidSelectPlot.event((id) => {
-                this._selectedPlotId = id;
+                this._selectedPlotId = id || undefined;
                 if (id) {
                     // A monotonic sequence preserves LRU ordering even when
                     // several selections occur in the same millisecond.
@@ -849,19 +849,23 @@ export class PositronPlotsService implements IPositronPlotsService, vscode.Dispo
         this._cachedPlotThumbnailDescriptors.delete(id);
         this._persistCachedPlotThumbnails();
 
-        // Fire the event
-        this._onDidRemovePlot.fire(removedPlot);
-
-        // If the removed plot was selected, select another
+        // Publish selection first so following views never echo a temporary fallback.
         if (this._selectedPlotId === id) {
-            if (this._plots.length > 0) {
-                // Select the plot at the same index, or the last plot if we removed the last one
-                const newIndex = Math.min(index, this._plots.length - 1);
-                this._onDidSelectPlot.fire(this._plots[newIndex].id);
-            } else {
-                this._selectedPlotId = undefined;
-            }
+            const next = this._plots.find((plot, i) => i >= index && !this._isClosingPlot(plot))
+                ?? this._plots.slice(0, index).reverse().find((plot) => !this._isClosingPlot(plot));
+            this._onDidSelectPlot.fire(next?.id ?? '');
         }
+        this._onDidRemovePlot.fire(removedPlot);
+    }
+
+    private _isClosingPlot(plot: IPositronPlotClient): boolean {
+        if (!(plot instanceof PlotClientInstance)) {
+            return false;
+        }
+        const state = this._sessionManager?.getSession(plot.metadata.session_id)?.state;
+        return state === RuntimeState.Restarting ||
+            state === RuntimeState.Exiting ||
+            state === RuntimeState.Exited;
     }
 
     /**

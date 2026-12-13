@@ -10,6 +10,8 @@
 
     import { getRpcConnection } from '$lib/rpc/client';
     import ActionBar from './ActionBar.svelte';
+    import PlotLocator from './PlotLocator.svelte';
+    import type { LocatePointRequest } from '../../../src/rpc/webview/plots';
     import PlotsContainer, { PlotInfoHeaderPx, HistoryPx } from './PlotsContainer.svelte';
     import type { MessageConnection } from 'vscode-jsonrpc/browser';
     import {
@@ -22,6 +24,8 @@
     import CustomSizeDialog from './CustomSizeDialog.svelte';
 
     let copyError = $state('');
+    let pendingCopy = $state<string | undefined>();
+    let copyRequest = 0;
 
     interface Plot {
         id: string;
@@ -145,9 +149,16 @@
     // All plots (from all sessions)
     let allPlots = $state<Plot[]>([]);
     let selectedPlotId = $state<string | null>(null);
+    let selectionClearedByHost = $state(false);
     let lastSelectedPlotId: string | null = null;
     let plotDisplayMode = $state<PlotDisplayMode>('all');
     let connection = $state<MessageConnection | undefined>();
+    let locator = $state.raw<{
+        request: LocatePointRequest.Params;
+        finish: (point: LocatePointRequest.Point | null) => void;
+    }>();
+    let markerGroup = '';
+    let markers = $state<LocatePointRequest.Point[]>([]);
     let darkFilterMode = $state<DarkFilter>(DarkFilter.Auto);
     let historyPolicy = $state<HistoryPolicy>(HistoryPolicy.Automatic);
     let historyPosition = $state<HistoryPosition>(HistoryPosition.Auto);
@@ -198,9 +209,9 @@
         selectedPlotId ? plots.findIndex((p) => p.id === selectedPlotId) : -1,
     );
     const selectedPlot = $derived(
-        selectedPlotId
-            ? (plots.find((p) => p.id === selectedPlotId) ?? plots[plots.length - 1])
-            : plots[plots.length - 1],
+        selectionClearedByHost
+            ? undefined
+            : (plots.find((p) => p.id === selectedPlotId) ?? plots[plots.length - 1]),
     );
 
     const selectedPlotSessionName = $derived(
@@ -317,6 +328,14 @@
             // sending a duplicate select request back to the server.
             lastSelectedPlotId = nextPlotId;
         }
+        if (nextPlotId !== null) {
+            selectionClearedByHost = false;
+        }
+        if (nextPlotId !== selectedPlotId) {
+            copyRequest++;
+            pendingCopy = undefined;
+            copyError = '';
+        }
         selectedPlotId = nextPlotId;
     }
 
@@ -411,6 +430,7 @@
         }
 
         const removedIds = new Set(plotIds);
+        const selectedIndex = plots.findIndex((plot) => plot.id === selectedPlotId);
         const beforeLoadedCount = allPlots.length;
         allPlots = allPlots.filter((plot) => !removedIds.has(plot.id));
 
@@ -419,12 +439,14 @@
             plotsListCursor = Math.max(0, plotsListCursor - removedLoadedCount);
         }
         if (typeof totalPlotsCount === 'number') {
-            totalPlotsCount = Math.max(0, totalPlotsCount - plotIds.length);
+            totalPlotsCount = Math.max(0, totalPlotsCount - removedIds.size);
             hasMorePlotsHistory = plotsListCursor < totalPlotsCount;
         }
 
         if (selectedPlotId && removedIds.has(selectedPlotId)) {
-            setSelectedPlotId(allPlots.length > 0 ? allPlots[allPlots.length - 1].id : null);
+            // Independent galleries do not follow the primary view's selection.
+            const next = plots[Math.min(selectedIndex, plots.length - 1)];
+            setSelectedPlotId(next?.id ?? null);
         }
     }
 
@@ -495,6 +517,8 @@
 
     function updateSelectionFromNotification(params: SelectedPlotChangedParams): void {
         const nextPlotId = params.plotId ?? null;
+        // During teardown the remaining plots can all belong to closing sessions.
+        selectionClearedByHost = nextPlotId === null;
         if (nextPlotId !== selectedPlotId) {
             setSelectedPlotId(nextPlotId, { preventServerEcho: true });
         }
@@ -842,6 +866,29 @@
             },
         );
 
+        const locate = connection.onRequest<LocatePointRequest.Point | null, void>('plots/locatePoint', (
+            request: LocatePointRequest.Params, token: import('vscode-jsonrpc/browser').CancellationToken,
+        ) => {
+            locator?.finish(null);
+            if (isGalleryEditor || token.isCancellationRequested ||
+                !/^data:image\//i.test(request.imageUri)) return null;
+            const group = JSON.stringify([request.sessionId, request.plotId,
+                request.executionId, request.width, request.height]);
+            if (group !== markerGroup) markers = [];
+            markerGroup = group;
+            return new Promise<LocatePointRequest.Point | null>((resolve) => {
+                const finish = (point: LocatePointRequest.Point | null) => {
+                    if (locator?.finish !== finish) return;
+                    listener.dispose();
+                    locator = undefined;
+                    if (point) markers.push(point);
+                    else markers = [];
+                    resolve(point);
+                };
+                const listener = token.onCancellationRequested(() => finish(null));
+                locator = { request, finish };
+            });
+        });
         connection.sendNotification('plots/ready');
 
         // Listen for history policy changes
@@ -924,11 +971,12 @@
                 renderVersion: number;
             }) => {
                 applyRenderCompleted(params);
-                // console.log(
-                //     `Plot ${params.plotId} rendered in ${params.renderTimeMs}ms`,
-                // );
             },
         );
+        return () => {
+            locator?.finish(null);
+            locate.dispose();
+        };
     });
 
     function resolveActiveSessionId(
@@ -1035,7 +1083,44 @@
         }
     }
 
+    async function handleCopyCustom() {
+        if (!connection || !selectedPlotId || selectedPlot?.kind !== 'dynamic') return;
+        const request = ++copyRequest;
+        copyError = '';
+        pendingCopy = undefined;
+        try {
+            const data = await connection.sendRequest<string | null>(
+                'plots/renderForCopy', { plotId: selectedPlotId },
+            );
+            if (request !== copyRequest || !data) return;
+            // A native picker can leave the webview without clipboard focus.
+            // Keep this exact render for an explicit retry after focus returns.
+            pendingCopy = data;
+            await copyPendingImage();
+        } catch (error) {
+            if (request === copyRequest) copyError = String(error);
+        }
+    }
+
+    async function copyPendingImage() {
+        const data = pendingCopy;
+        if (!data) return;
+        try {
+            await copyImageToClipboard(data);
+            if (pendingCopy === data) {
+                pendingCopy = undefined;
+                copyError = '';
+            }
+        } catch {
+            if (pendingCopy === data) {
+                copyError = localize('plots.copyUnavailable', 'Image could not be copied. Use Save Plot to export it.');
+            }
+        }
+    }
+
     async function handleCopy() {
+        copyRequest++;
+        pendingCopy = undefined;
         if (!selectedPlotId) return;
         if (selectedPlot?.kind === 'html') {
             console.warn('Copy not supported for HTML plots');
@@ -1316,8 +1401,8 @@
     async function handleDeletePlot(id: string) {
         if (!connection) return;
         try {
+            // The host broadcasts plots/removed to every view, including the requester.
             await connection.sendRequest('plots/delete', { plotId: id });
-            removePlots([id]);
         } catch (e) {
             console.error('Failed to delete plot:', e);
         }
@@ -1458,6 +1543,9 @@
             setSelectedPlotId(null);
             return;
         }
+        if (selectionClearedByHost) {
+            return;
+        }
         if (!selectedPlotId || !plots.some((p) => p.id === selectedPlotId)) {
             setSelectedPlotId(plots[plots.length - 1].id);
         }
@@ -1509,9 +1597,20 @@
 
 <svelte:window onkeydowncapture={handleWindowKeyDown} />
 
+{#if locator}
+    {#key locator}
+        <PlotLocator request={locator.request} finish={locator.finish} {markers} />
+    {/key}
+{/if}
+
 <div class="positron-plots-container" class:galleryEditor={isGalleryEditor}>
     {#if copyError}
-        <div role="alert" class="copy-error">{copyError}</div>
+        <div role="alert" class="copy-error">
+            {copyError}
+            {#if pendingCopy}
+                <button onclick={copyPendingImage}>{localize('plots.retryCopy', 'Retry copy')}</button>
+            {/if}
+        </div>
     {/if}
     <ActionBar
         plotCount={plots.length}
@@ -1545,6 +1644,7 @@
         onNext={handleNext}
         onSave={handleSave}
         onCopy={handleCopy}
+        onCopyCustom={handleCopyCustom}
         onZoomChange={handleZoomChange}
         onDarkFilterChange={handleDarkFilterChange}
         onOpenDarkFilterSettings={handleOpenDarkFilterSettings}

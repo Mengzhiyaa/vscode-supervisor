@@ -1,7 +1,10 @@
 import { getErrorMessage } from '../shared/errors';
 import * as vscode from 'vscode';
+import { renderPlotForExport } from '../runtime/plotExportSize';
 import { savePlotImage, offerPlotImageExport } from '../runtime/plotImageExport';
-import { createMessageConnection, MessageConnection } from 'vscode-jsonrpc';
+import { RuntimeState, RuntimeOnlineState } from '../internal/runtimeTypes';
+import { CancellationTokenSource, createMessageConnection, MessageConnection, ResponseError } from 'vscode-jsonrpc';
+import { PLOT_TOO_SMALL } from '../shared/plots';
 import { BaseWebviewProvider } from './baseProvider';
 import * as PlotsProtocol from '../rpc/webview/plots';
 import * as SessionProtocol from '../rpc/webview/session';
@@ -111,6 +114,7 @@ export class PlotsViewProvider extends BaseWebviewProvider {
     private _plots = new Map<string, PlotData>();
     private _plotClients = new Map<string, PlotClientInstance>();
     private _pendingSessionInfoUpdate = false;
+    private _locator?: { tryShow(): void; cancel(): void };
 
     constructor(
         extensionUri: vscode.Uri,
@@ -164,6 +168,118 @@ export class PlotsViewProvider extends BaseWebviewProvider {
                 this._auxCloseHandlers.clear();
             }),
         );
+    }
+
+    dispose(): void {
+        this._locator?.cancel();
+        this._disposables.splice(0).forEach((item) => item.dispose());
+    }
+
+    /** A stdin request can arrive before the plot on IOPub or before the pane is ready. */
+    locatePlotPoint(
+        request: Omit<PlotsProtocol.LocatePointRequest.Params, 'imageUri'>,
+    ): Promise<PlotsProtocol.LocatePointRequest.Point | null> {
+        const { sessionId, plotId, width, height, executionId } = request;
+        const manager = this._sessionManager;
+        const session = manager?.getSession(sessionId);
+        if (!manager || !session) {
+            return Promise.resolve(null);
+        }
+        this._locator?.cancel();
+        return new Promise((resolve) => {
+            const source = new CancellationTokenSource();
+            const listeners: vscode.Disposable[] = [];
+            let sent = false;
+            const finish = (point: PlotsProtocol.LocatePointRequest.Point | null): void => {
+                if (this._locator !== locator) return;
+                this._locator = undefined;
+                clearTimeout(deadline);
+                listeners.forEach((listener) => listener.dispose());
+                resolve(point);
+                if (!point && sent) source.cancel();
+                source.dispose();
+            };
+            const cancel = (): void => finish(null);
+            const tryShow = (): void => {
+                if (sent || this._locator !== locator) return;
+                const client = this._plotClients.get(plotId);
+                const connection = this._connection;
+                const rendered = client?.lastRender;
+                // Never queue a render on the busy kernel waiting for this reply.
+                if (!client || client.metadata.session_id !== sessionId ||
+                    !rendered || rendered.size?.width !== width || rendered.size.height !== height ||
+                    !connection || !this._isConnectionReady(connection)) {
+                    return;
+                }
+                sent = true;
+                clearTimeout(deadline);
+                this._plotsService.selectPlot(plotId);
+                listeners.push(
+                    connection.onDispose(() => {
+                        sent = false;
+                        cancel();
+                    }),
+                    connection.onError(cancel),
+                    connection.onClose(cancel),
+                    client.onDidClose(cancel),
+                    client.onDidCompleteRender((next) => {
+                        if (next.uri !== rendered.uri) cancel();
+                    }),
+                    this._plotsService.onDidSelectPlot((id) => {
+                        if (id !== plotId) cancel();
+                    }),
+                );
+                const view = this.view;
+                if (view) {
+                    listeners.push(view.onDidDispose(cancel));
+                    listeners.push(view.onDidChangeVisibility(() => {
+                        if (!view.visible) cancel();
+                    }));
+                }
+                if (this._locator !== locator) return;
+                void connection.sendRequest(
+                    PlotsProtocol.LocatePointRequest.type,
+                    { ...request, imageUri: rendered.uri },
+                    source.token,
+                ).then((point) => {
+                    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
+                        point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) {
+                        cancel();
+                        return;
+                    }
+                    finish({ x: point.x, y: point.y });
+                }, cancel);
+            };
+            const locator = { tryShow, cancel };
+            this._locator = locator;
+            const deadline = setTimeout(cancel, 5000);
+            listeners.push(
+                manager.onDidDeleteRuntimeSession((id) => {
+                    if (id === sessionId) cancel();
+                }),
+                session.onDidEndSession(cancel),
+                session.onDidChangeRuntimeState((state) => {
+                    if ((state === RuntimeState.Idle && !executionId) ||
+                        [RuntimeState.Ready, RuntimeState.Starting, RuntimeState.Restarting,
+                            RuntimeState.Exiting, RuntimeState.Exited, RuntimeState.Uninitialized].includes(state)) {
+                        cancel();
+                    }
+                }),
+                session.onDidReceiveRuntimeMessageState((message) => {
+                    if (executionId && message.parent_id === executionId && message.state === RuntimeOnlineState.Idle) {
+                        cancel();
+                    }
+                }),
+                this._plotsService.onDidRemovePlot((plot) => {
+                    if (plot.id === plotId) cancel();
+                }),
+                this._plotsService.onDidReplacePlots(() => {
+                    if (sent) cancel();
+                    else tryShow();
+                }),
+            );
+            void this._revealPlotsIfHidden(false).then(tryShow, cancel);
+        });
     }
 
     protected get _providerName(): string {
@@ -374,6 +490,7 @@ export class PlotsViewProvider extends BaseWebviewProvider {
             }),
             this._plotsService.onDidEmitPlot((plot) => {
                 this._handlePlotAddedFromService(plot);
+                this._locator?.tryShow();
             }),
             this._plotsService.onDidRemovePlot((plot) => {
                 this._handlePlotRemovedFromService(plot);
@@ -1115,6 +1232,7 @@ export class PlotsViewProvider extends BaseWebviewProvider {
             plotClient.onDidShowPlot(showPlot),
             plotClient.onDidRenderPlot((rendered: RenderedPlot) => {
                 this._applyRenderedPlot(plotClient.id, rendered);
+                this._locator?.tryShow();
             }),
             plotClient.onDidChangeState((state) => {
                 this._notifyConnections(
@@ -1129,6 +1247,7 @@ export class PlotsViewProvider extends BaseWebviewProvider {
                 );
             }),
             plotClient.onDidCompleteRender((rendered) => {
+                this._locator?.tryShow();
                 const plot = this._applyRenderedPlot(plotClient.id, rendered);
                 const renderVersion = plot?.renderVersion ?? 0;
                 const targetConnection = this._renderRequestConnection.get(plotClient.id);
@@ -1337,6 +1456,7 @@ export class PlotsViewProvider extends BaseWebviewProvider {
         connection.onNotification(PlotsProtocol.PlotsReadyNotification.type, () => {
             this.log('Received plots/ready from webview', vscode.LogLevel.Debug);
             this._readyConnections.add(connection);
+            this._locator?.tryShow();
             this._flushPendingPlotsSync(connection);
         });
 
@@ -1637,6 +1757,18 @@ export class PlotsViewProvider extends BaseWebviewProvider {
                     mimeType: 'image/png',
                     renderVersion: 0,
                 };
+            } catch (error) {
+                // Plain comm errors otherwise lose their code at the JSON-RPC boundary.
+                if (
+                    error && typeof error === 'object' &&
+                    'code' in error && error.code === PLOT_TOO_SMALL
+                ) {
+                    throw new ResponseError(
+                        PLOT_TOO_SMALL,
+                        vscode.l10n.t('The plot area is too small. Enlarge the pane or choose a larger plot size.'),
+                    );
+                }
+                throw error;
             } finally {
                 const claimed = this._renderRequestConnection.get(params.plotId);
                 if (claimed === connection) {
@@ -1750,6 +1882,15 @@ export class PlotsViewProvider extends BaseWebviewProvider {
                 );
                 return { success: false, error: getErrorMessage(e) };
             }
+        });
+
+        connection.onRequest(PlotsProtocol.RenderPlotForCopyRequest.type, async ({ plotId }) => {
+            const plot = this._auxPlotClients.get(connection)?.get(plotId)?.client ??
+                this._plotClients.get(plotId);
+            if (!plot) throw new Error(vscode.l10n.t('Plot not found'));
+            return (await renderPlotForExport(
+                plot, PlotRenderFormat.Png, vscode.l10n.t('Copy plot at custom size'),
+            )) ?? null;
         });
 
         // Handle copy plot to clipboard request

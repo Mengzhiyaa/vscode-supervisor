@@ -95,6 +95,7 @@ import {
     setConsoleWidthSource,
     setForegroundSessionProvider,
     setRuntimeSessionProvider,
+    setPlotLocator,
     setClearConsoleProvider,
 } from './supervisor/positron';
 import { ensureBinaries } from './binaryManager';
@@ -526,7 +527,10 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
             (sessionName) => this._startNewSessionFromDiscoveredRuntimes(sessionName),
             this._positronDataExplorerService,
         );
-        this._disposables.push(this._webviewManager);
+        this._disposables.push(
+            this._webviewManager,
+            setPlotLocator((request) => this._webviewManager.plotsProvider?.locatePlotPoint(request)),
+        );
         this._disposables.push(
             this._languageAssetCatalog.onDidChangeSnapshot(() => {
                 this._refreshLanguageSupportAssetsInWebviews();

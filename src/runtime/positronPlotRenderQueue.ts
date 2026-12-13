@@ -41,6 +41,7 @@ export interface IRenderedPlot {
 
     /** The time to render the plot. */
     renderTimeMs: number;
+    pixelsPerInch?: number;
 }
 
 /**
@@ -52,6 +53,8 @@ export interface PlotOperationRequest {
     owner?: object;
     /** Export requests are not superseded by viewport renders. */
     preview?: boolean;
+    /** Exact PDF page dimensions. size remains the legacy logical pixel fallback. */
+    inches?: IPlotSize;
     /**
      * The type of operation to perform.
      */
@@ -192,7 +195,7 @@ export class DeferredRender {
 
     constructor(
         public readonly renderRequest: RenderRequest,
-        public readonly options: { preview?: boolean; owner?: object; onStart?: () => void } = {},
+        public readonly options: { inches?: IPlotSize; preview?: boolean; owner?: object; onStart?: () => void } = {},
     ) {
         this.deferred = new DeferredPromise<IRenderedPlot>();
     }
@@ -242,9 +245,12 @@ export interface IPlotComm {
         size: IPlotSize | undefined,
         pixelRatio: number,
         format: PlotRenderFormat,
+        preview?: boolean,
+        inches?: IPlotSize,
     ): Promise<{
         data: string;
         mime_type: string;
+        pixels_per_inch?: number | null;
     }>;
     getIntrinsicSize(): Promise<IntrinsicSize | undefined>;
     getMetadata(): Promise<PlotMetadata>;
@@ -430,6 +436,7 @@ export class PositronPlotRenderQueue implements vscode.Disposable {
         const operationRequest: PlotOperationRequest = {
             type: OperationType.Render,
             preview: deferredRender.options.preview,
+            inches: deferredRender.options.inches,
             owner: deferredRender.options.owner,
             size: deferredRender.renderRequest.size,
             pixel_ratio: deferredRender.renderRequest.pixel_ratio,
@@ -615,6 +622,8 @@ export class PositronPlotRenderQueue implements vscode.Disposable {
                     operationRequest.size,
                     operationRequest.pixel_ratio!,
                     operationRequest.format!,
+                    operationRequest.preview,
+                    operationRequest.inches,
                 )
                 .then((response) => {
                     // The render was successful; record the render time
@@ -629,6 +638,7 @@ export class PositronPlotRenderQueue implements vscode.Disposable {
                         format: operationRequest.format,
                         uri,
                         renderTimeMs,
+                        pixelsPerInch: response.pixels_per_inch ?? undefined,
                     };
                     queuedOperation.operation.complete(renderResult);
                 })

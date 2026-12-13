@@ -5,6 +5,7 @@ export const PlotsConfiguration = {
     defaultSizingPolicy: 'plots.defaultSizingPolicy',
     historyPolicy: 'plots.historyPolicy',
     darkFilter: 'plots.darkFilter',
+    saveResolutions: 'plots.saveResolutions',
     freezeSlowPlots: 'plots.freezeSlowPlots',
     legacyDarkFilterMode: 'plots.darkFilterMode',
 } as const;

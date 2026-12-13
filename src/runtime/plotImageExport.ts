@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { decodeImageDataUri, imageExtension, imageFileName } from '../shared/imageDataUri';
 import type { PlotClientInstance } from './PlotClientInstance';
 import { PlotRenderFormat } from './comms/positronPlotComm';
+import { renderPlotForExport } from './plotExportSize';
 import { decodeImageDataUrl } from './imageDataUrl';
 
 /** Export settings never change the plot's display sizing policy or cached image. */
@@ -22,54 +23,12 @@ export async function saveDynamicPlot(plot: PlotClientInstance): Promise<vscode.
     if (!format) {
         return undefined;
     }
-    const intrinsic = await plot.getIntrinsicSize();
-    const sizeMode = intrinsic
-        ? await vscode.window.showQuickPick(
-              [
-                  { label: vscode.l10n.t('Custom dimensions'), intrinsic: false },
-                  { label: vscode.l10n.t('Intrinsic size'), intrinsic: true },
-              ],
-              { title: vscode.l10n.t('Export Plot') },
-          )
-        : { intrinsic: false };
-    if (!sizeMode) {
-        return undefined;
-    }
-    let size: { width: number; height: number } | undefined;
-    if (!sizeMode.intrinsic) {
-        const dimensions = await vscode.window.showInputBox({
-            title: vscode.l10n.t('Export Plot'),
-            prompt: vscode.l10n.t('Width x height in logical pixels'),
-            value: `${plot.lastRender?.size?.width ?? 800} x ${plot.lastRender?.size?.height ?? 600}`,
-            validateInput: (value) =>
-                /^\s*[1-9]\d*\s*[x×]\s*[1-9]\d*\s*$/.test(value) &&
-                value.split(/[x×]/).every((part) => Number.isSafeInteger(Number(part)))
-                    ? undefined
-                    : vscode.l10n.t('Enter positive integer dimensions, for example 800 x 600.'),
-        });
-        if (dimensions === undefined) {
-            return undefined;
-        }
-        const [width, height] = dimensions.split(/[x×]/).map(Number);
-        size = { width, height };
-    }
-    const ratio = await vscode.window.showInputBox({
-        title: vscode.l10n.t('Export Plot'),
-        prompt: vscode.l10n.t('Pixel ratio (1 is standard resolution)'),
-        value: String(plot.lastRender?.pixel_ratio ?? 1),
-        validateInput: (value) =>
-            Number.isFinite(Number(value)) && Number(value) > 0 && Number(value) <= 10
-                ? undefined
-                : vscode.l10n.t('Enter a pixel ratio greater than 0 and no greater than 10.'),
-    });
-    if (ratio === undefined) {
-        return undefined;
-    }
-    const rendered = await plot.renderForExport(size, Number(ratio), format.format);
+    const data = await renderPlotForExport(plot, format.format, vscode.l10n.t('Export Plot'));
+    if (!data) return undefined;
     if (format.format !== PlotRenderFormat.Pdf) {
-        return savePlotImage(rendered.uri, `plot-${plot.id}`, plot.metadata.suggested_file_name);
+        return savePlotImage(data, `plot-${plot.id}`, plot.metadata.suggested_file_name);
     }
-    const pdf = decodeImageDataUrl(rendered.uri);
+    const pdf = decodeImageDataUrl(data);
     if (pdf.mimeType !== 'application/pdf') {
         throw new Error(vscode.l10n.t('The runtime did not return a PDF plot.'));
     }

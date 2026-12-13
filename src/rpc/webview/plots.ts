@@ -27,6 +27,15 @@ export interface PlotData {
     mimeType: string;
 }
 
+export namespace RenderPlotForCopyRequest {
+
+    export interface Params {
+        plotId: string;
+    }
+
+    export const type = new RequestType<Params, string | null, void>('plots/renderForCopy');
+}
+
 export namespace RenderPlotRequest {
 
     export interface Params {
@@ -436,4 +445,23 @@ export namespace RunCodeAgainRequest {
     }
 
     export const type = new RequestType<Params, Result, void>('plots/runCodeAgain');
+}
+
+export namespace LocatePointRequest {
+
+    export interface Params {
+        imageUri: string;
+        sessionId: string;
+        plotId: string;
+        width: number;
+        height: number;
+        executionId?: string;
+    }
+
+    export interface Point {
+        x: number;
+        y: number;
+    }
+
+    export const type = new RequestType<Params, Point | null, void>('plots/locatePoint');
 }

@@ -165,11 +165,7 @@ suite('[Unit] Plot image export routes', () => {
             if (options?.prompt === vscode.l10n.t('Width x height in logical pixels')) {
                 return '640 x 480';
             }
-            assert.strictEqual(
-                options?.prompt,
-                vscode.l10n.t('Pixel ratio (1 is standard resolution)'),
-            );
-            return '2';
+            assert.fail('Vector exports must skip the resolution prompt');
         };
     });
     teardown(() => {
@@ -328,7 +324,7 @@ suite('[Unit] Plot image export routes', () => {
                 if (dynamic) {
                     assert.deepStrictEqual(renderRequests[0].renderRequest, {
                         size: { width: 640, height: 480 },
-                        pixel_ratio: 2,
+                        pixel_ratio: 1,
                         format: PlotRenderFormat.Svg,
                     });
                     assert.strictEqual(renderRequests[0].options.preview, true);

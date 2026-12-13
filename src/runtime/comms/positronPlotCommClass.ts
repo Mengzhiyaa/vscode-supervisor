@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
-import { PositronBaseComm, PositronCommOptions } from './positronBaseComm';
+import { JsonRpcErrorCode, PositronBaseComm, PositronCommOptions } from './positronBaseComm';
 import { RuntimeClientInstance } from '../RuntimeClientInstance';
 import {
     IntrinsicSize,
@@ -12,6 +12,7 @@ import {
     PlotRenderFormat,
     PlotResult,
     PlotSize,
+    PlotUnit,
     UpdateEvent,
     ShowEvent,
     PlotBackendRequest,
@@ -77,6 +78,7 @@ export class PositronPlotCommClass extends PositronBaseComm {
      *   will be rendered at its intrinsic size.
      * @param pixelRatio The pixel ratio of the display device
      * @param format The requested plot format
+     * @param preview Whether this is a one-off export.
      *
      * @returns A rendered plot
      */
@@ -84,7 +86,25 @@ export class PositronPlotCommClass extends PositronBaseComm {
         size: PlotSize | undefined,
         pixelRatio: number,
         format: PlotRenderFormat,
+        preview = false,
+        inches?: PlotSize,
     ): Promise<PlotResult> {
+        // Keep the logical pixel size for older backends without unit support.
+        const requested = inches
+            ? { ...inches, unit: PlotUnit.Inches }
+            : size && { ...size, unit: PlotUnit.Pixels };
+        try {
+            return await this.performRpc<PlotResult>(
+                'render',
+                preview ? ['size', 'pixel_ratio', 'format', 'preview'] : ['size', 'pixel_ratio', 'format'],
+                preview ? [requested, pixelRatio, format, true] : [requested, pixelRatio, format],
+            );
+        } catch (error) {
+            if ((!size && !preview) || !error || typeof error !== 'object' ||
+                !('code' in error) || error.code !== JsonRpcErrorCode.InvalidParams) {
+                throw error;
+            }
+        }
         return this.performRpc<PlotResult>(
             'render',
             ['size', 'pixel_ratio', 'format'],

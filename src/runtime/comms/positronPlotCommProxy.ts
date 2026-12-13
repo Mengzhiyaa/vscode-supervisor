@@ -25,6 +25,7 @@ export interface UpdateEvent {
     pre_render?: {
         data: string;
         mime_type: string;
+        pixels_per_inch?: number | null;
         settings?: {
             size?: IPlotSize;
             pixel_ratio?: number;
@@ -158,6 +159,7 @@ export class PositronPlotCommProxy implements vscode.Disposable {
                     updateEvent.pre_render = {
                         data: evt.pre_render.data,
                         mime_type: evt.pre_render.mime_type,
+                        pixels_per_inch: evt.pre_render.pixels_per_inch,
                         settings: evt.pre_render.settings
                             ? {
                                   size: evt.pre_render.settings.size,
@@ -194,17 +196,8 @@ export class PositronPlotCommProxy implements vscode.Disposable {
             get onDidClose(): vscode.Event<void> {
                 return closeEmitter.event;
             },
-            async render(
-                size: IPlotSize | undefined,
-                pixelRatio: number,
-                format: PlotRenderFormat,
-            ): Promise<{ data: string; mime_type: string }> {
-                const result = await comm.render(size, pixelRatio, format);
-                return {
-                    data: result.data,
-                    mime_type: result.mime_type,
-                };
-            },
+            render: (size, pixelRatio, format, preview, inches) =>
+                comm.render(size, pixelRatio, format, preview, inches),
             async getIntrinsicSize(): Promise<IntrinsicSize | undefined> {
                 return comm.getIntrinsicSize();
             },
