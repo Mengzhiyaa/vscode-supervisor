@@ -4,6 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import {
+    ColumnDisplayType,
+    type FilterGlobalSearch,
+    parseSearchNumber,
+    searchesMissingValues,
+} from '../../shared/dataExplorer';
+import {
     RowFilter,
     RowFilterType,
     ColumnSortKey,
@@ -68,6 +74,9 @@ export function buildWhereClause(filters: RowFilter[]): string {
  * Convert a single RowFilter to a SQL condition.
  */
 function filterToSql(filter: RowFilter): string {
+    if (!filter.column_schema) {
+        throw new Error('Column filter requires a column schema');
+    }
     const col = escapeIdentifier(filter.column_schema.column_name);
 
     switch (filter.filter_type) {
@@ -329,4 +338,46 @@ export function formatValue(value: unknown, _formatOptions?: FormatOptions): str
         return value.toISOString();
     }
     return String(value);
+}
+
+/** The same expression drives both row filtering and per-cell highlights. */
+export function searchPredicate(column: ColumnSchema, search: FilterGlobalSearch): string {
+    const name = escapeIdentifier(column.column_name);
+    const type = column.type_display;
+    if (/^(?:STRUCT|MAP|UNION)\(|\[\d*\]$/i.test(column.type_name)) {
+        return 'FALSE';
+    }
+    const tests: string[] = [];
+    if (searchesMissingValues(search.term)) {
+        tests.push(`${name} IS NULL`);
+        if (type === ColumnDisplayType.Floating) {
+            tests.push(`isnan(${name})`);
+        }
+    }
+    if (type === ColumnDisplayType.Integer || type === ColumnDisplayType.Floating ||
+        type === ColumnDisplayType.Decimal) {
+        const number = parseSearchNumber(search.term);
+        if (number) {
+            if (type === ColumnDisplayType.Integer && !number.decimals) {
+                // Preserve exact integers beyond Number.MAX_SAFE_INTEGER.
+                return `${name} = ${BigInt(number.text.replace(/\.$/, ''))}`;
+            }
+            let value = name;
+            const format = search.format_options;
+            if (format && (type === ColumnDisplayType.Floating || type === ColumnDisplayType.Decimal)) {
+                const digits = (n: number) => Number.isInteger(n) && n >= 0 && n <= 38 ? n : 0;
+                value = `(CASE WHEN abs(${name}) >= 1e${digits(format.max_integral_digits)} THEN NULL ` +
+                    `WHEN abs(${name}) < 1 THEN round(${name}, ${digits(format.small_num_digits)}) ` +
+                    `ELSE round(${name}, ${digits(format.large_num_digits)}) END)`;
+            }
+            const { lower, upper } = number;
+            tests.push(number.value === lower && number.value === upper
+                ? `${value} = ${number.value}`
+                : `(${value} ${number.value > 0 ? '>=' : '>'} ${lower} AND ` +
+                  `${value} ${number.value < 0 ? '<=' : '<'} ${upper})`);
+        }
+    } else {
+        tests.push(`contains(lower(CAST(${name} AS VARCHAR)), lower(${escapeValue(search.term)}))`);
+    }
+    return tests.length ? `(${tests.join(' OR ')})` : 'FALSE';
 }

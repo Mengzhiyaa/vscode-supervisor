@@ -240,6 +240,8 @@ export class PositronDataExplorerInstance {
         rowIndices?: number[];
         columnIndices?: number[];
         rowLabels?: string[];
+        searchMatches?: boolean[][];
+        rowLabelMatches?: boolean[];
         schema?: SchemaColumn[];
         requestId: number;
         generation: number;

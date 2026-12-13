@@ -939,6 +939,16 @@
             {
               "name": "generation",
               "type": "number"
+            },
+            {
+              "name": "searchMatches",
+              "optional": true,
+              "type": "boolean[][]"
+            },
+            {
+              "name": "rowLabelMatches",
+              "optional": true,
+              "type": "boolean[]"
             }
           ]
         }
@@ -1027,6 +1037,29 @@
           "fields": [
             {
               "name": "visible",
+              "type": "boolean"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "notification",
+      "name": "DataExplorerSetSearchNotification",
+      "method": "dataExplorer/setSearch",
+      "paramsType": "Params",
+      "declarations": [
+        {
+          "kind": "interface",
+          "name": "Params",
+          "fields": [
+            {
+              "name": "term",
+              "type": "string"
+            },
+            {
+              "name": "unlimited",
+              "optional": true,
               "type": "boolean"
             }
           ]

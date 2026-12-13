@@ -983,6 +983,10 @@ export abstract class DataGridInstance {
         return this._rowLayoutManager.lastIndex;
     }
 
+    rowHeaderMatches(_rowIndex: number): boolean {
+        return false;
+    }
+
     rowHeader(rowIndex: number): string {
         return `${rowIndex + 1}`;
     }

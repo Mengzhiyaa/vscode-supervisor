@@ -4,6 +4,7 @@
 
 import { getErrorMessage, getErrorSummary, formatErrorForLogging } from '../../shared/errors';
 import * as vscode from 'vscode';
+import { RowFilterCondition, RowFilterType, supportsGlobalSearch } from '../../shared/dataExplorer';
 import type { MessageConnection } from 'vscode-jsonrpc/node';
 import type {
     RowFilter,
@@ -38,6 +39,7 @@ import {
     DataExplorerSortNotification,
     DataExplorerClearSortNotification,
     DataExplorerClearFiltersNotification,
+    DataExplorerSetSearchNotification,
     DataExplorerAddFilterNotification,
     DataExplorerUpdateFilterNotification,
     DataExplorerRemoveFilterNotification,
@@ -719,10 +721,42 @@ export class DataExplorerWebviewBridge {
             }
         });
 
+        connection.onNotification(DataExplorerSetSearchNotification.type, async (params) => {
+            if (typeof params?.term !== 'string' ||
+                !supportsGlobalSearch(instance.backendState?.supported_features?.set_row_filters)) {
+                return;
+            }
+            try {
+                await this._mutateRowFilters((filters) => {
+                    const columns = filters.filter((f) => f.filter_type !== RowFilterType.GlobalSearch);
+                    if (!params.term) {
+                        return columns;
+                    }
+                    const limit = vscode.workspace.getConfiguration().get<number>(
+                        'dataExplorer.search.maxCells', 10_000_000,
+                    );
+                    return [...columns, {
+                        filter_id: 'global-search',
+                        filter_type: RowFilterType.GlobalSearch,
+                        condition: RowFilterCondition.And,
+                        params: {
+                            term: params.term,
+                            max_cells: params.unlimited === true ? 0 : limit,
+                            format_options: instance.clientInstance.dataFormatOptions,
+                        },
+                    }];
+                });
+            } catch (error) {
+                this._sendError(getErrorMessage(error), 'setSearch');
+            }
+        });
+
         connection.onNotification(DataExplorerClearFiltersNotification.type, async () => {
             logChannel.debug('[DataExplorerEditor] Received: dataExplorer/clearFilters');
             try {
-                await this._mutateRowFilters(() => []);
+                await this._mutateRowFilters((filters) =>
+                    filters.filter((filter) => filter.filter_type === RowFilterType.GlobalSearch),
+                );
             } catch (error) {
                 this._sendError(getErrorMessage(error), 'clearFilters');
             }
@@ -732,8 +766,9 @@ export class DataExplorerWebviewBridge {
             logChannel.debug('[DataExplorerEditor] Received: dataExplorer/addFilter');
             try {
                 await this._mutateRowFilters((currentFilters) => [
-                    ...currentFilters,
+                    ...currentFilters.filter((f) => f.filter_type !== RowFilterType.GlobalSearch),
                     params.filter as RowFilter,
+                    ...currentFilters.filter((filter) => filter.filter_type === RowFilterType.GlobalSearch),
                 ]);
             } catch (error) {
                 this._sendError(getErrorMessage(error), 'addFilter');
@@ -1257,6 +1292,8 @@ export class DataExplorerWebviewBridge {
             if (!canPublish()) {
                 return;
             }
+            let searchMatches: boolean[][] | undefined;
+            let rowLabelMatches: boolean[] | undefined;
             let dataColumns = columns.map(() => [] as Array<number | string>);
             const rowSelection: ArraySelection | undefined =
                 rowIndices !== undefined
@@ -1282,6 +1319,7 @@ export class DataExplorerWebviewBridge {
                     return;
                 }
                 dataColumns = tableData.columns;
+                searchMatches = tableData.search_matches;
             }
 
             let rowLabels: string[] | undefined;
@@ -1291,6 +1329,7 @@ export class DataExplorerWebviewBridge {
                     return;
                 }
                 rowLabels = rowLabelResult.row_labels?.[0] ?? [];
+                rowLabelMatches = rowLabelResult.search_matches?.[0];
             }
 
             if (!canPublish()) {
@@ -1311,6 +1350,8 @@ export class DataExplorerWebviewBridge {
                 rowIndices,
                 columnIndices: columns,
                 rowLabels,
+                searchMatches,
+                rowLabelMatches,
                 totalRows: numRows,
                 totalColumns: numColumns,
                 requestId: request.requestId,

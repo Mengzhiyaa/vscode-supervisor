@@ -35,6 +35,10 @@
         return instance.focused;
     });
 
+    const matched = $derived.by(() => {
+        $updateTrigger;
+        return instance.rowHeaderMatches(rowIndex);
+    });
     const rowHeaderText = $derived.by(() => {
         $updateTrigger;
         return instance.rowHeader(rowIndex);
@@ -141,7 +145,7 @@
         {/if}
     {/if}
 
-    <div class="content"><div class="text" title={rowHeaderText}>{rowHeaderText}</div></div>
+    <div class="content"><div class="text" class:search-match={matched} title={rowHeaderText}>{rowHeaderText}</div></div>
 
     {#if instance.rowHeadersResize}
         <div class="data-grid-vertical-splitter">
@@ -173,6 +177,11 @@
 </div>
 
 <style>
+    .search-match {
+        background-color: var(--vscode-editor-findMatchHighlightBackground, rgba(255, 191, 0, 0.35));
+        outline: 1px solid var(--vscode-editor-findMatchHighlightBorder, transparent);
+    }
+
     .data-grid-row-header {
         left: 0;
         right: 0;

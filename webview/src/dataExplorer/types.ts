@@ -85,6 +85,7 @@ export type WebviewMessage =
     | { type: 'updateFilter'; filter: RowFilter }
     | { type: 'removeFilter'; filterId: string }
     | { type: 'clearFilters' }
+    | { type: 'setSearch'; term: string; unlimited?: boolean }
     | {
           type: 'copyToClipboard';
           selectionType: 'cell' | 'cells' | 'columns' | 'rows';

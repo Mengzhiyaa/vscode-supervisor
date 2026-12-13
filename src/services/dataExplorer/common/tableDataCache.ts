@@ -54,8 +54,10 @@ function escapeTsv(value: string): string {
     return /[\t\r\n"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
+type CachedValue = ColumnValue | { value: ColumnValue; match: boolean };
+
 export class TableDataCache {
-    private readonly _values = new Map<number, Map<number, ColumnValue>>();
+    private readonly _values = new Map<number, Map<number, CachedValue>>();
     private readonly _loadedRows = new Map<number, Set<number>>();
     private readonly _pendingRows = new Map<string, Promise<void>>();
     private readonly _retainedRanges = new Map<number, { first: number; last: number }>();
@@ -124,14 +126,16 @@ export class TableDataCache {
                 }
                 missingSelections.forEach((selection, columnOffset) => {
                     const column =
-                        this._values.get(selection.column_index) ?? new Map<number, ColumnValue>();
+                        this._values.get(selection.column_index) ?? new Map<number, CachedValue>();
                     const loaded =
                         this._loadedRows.get(selection.column_index) ?? new Set<number>();
                     rowsBySelection[columnOffset].forEach((rowIndex, rowOffset) => {
                         // Mark even a short backend response as loaded. Empty and
                         // out-of-range cells are represented by an empty string and
                         // must not cause a permanent refetch loop.
-                        column.set(rowIndex, result.columns[columnOffset]?.[rowOffset] ?? '');
+                        const value = result.columns[columnOffset]?.[rowOffset] ?? '';
+                        const match = result.search_matches?.[columnOffset]?.[rowOffset];
+                        column.set(rowIndex, match === undefined ? value : { value, match });
                         loaded.add(rowIndex);
                     });
                     this._values.set(selection.column_index, column);
@@ -161,12 +165,28 @@ export class TableDataCache {
         }
 
         this._scheduleTrim();
-        return {
-            columns: columns.map((selection) => {
-                const column = this._values.get(selection.column_index);
-                return selectionIndices(selection).map((rowIndex) => column?.get(rowIndex) ?? '');
-            }),
-        };
+        // Reassemble flags in request order, including cache hits and sparse row selections.
+        const result: TableData = { columns: [] };
+        let complete = true;
+        const matches: boolean[][] = [];
+        for (const selection of columns) {
+            const column = this._values.get(selection.column_index);
+            const flags: boolean[] = [];
+            result.columns.push(selectionIndices(selection).map((rowIndex) => {
+                const item = column?.get(rowIndex);
+                if (typeof item === 'object') {
+                    flags.push(item.match);
+                    return item.value;
+                }
+                complete = false;
+                return item ?? '';
+            }));
+            matches.push(flags);
+        }
+        if (complete && matches.some((flags) => flags.length)) {
+            result.search_matches = matches;
+        }
+        return result;
     }
 
     /**

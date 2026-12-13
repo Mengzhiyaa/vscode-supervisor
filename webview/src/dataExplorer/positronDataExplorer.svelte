@@ -482,6 +482,8 @@
                 rowIndices?: number[];
                 columnIndices?: number[];
                 rowLabels?: string[];
+                searchMatches?: boolean[][];
+                rowLabelMatches?: boolean[];
                 schema?: unknown[];
                 requestId: number;
                 generation: number;

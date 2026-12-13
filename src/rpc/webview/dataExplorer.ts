@@ -423,6 +423,8 @@ export namespace DataExplorerDataNotification {
         totalColumns?: number;
         requestId: number;
         generation: number;
+        searchMatches?: boolean[][];
+        rowLabelMatches?: boolean[];
     }
 
     export const type = new NotificationType<Params>('dataExplorer/data');
@@ -466,4 +468,14 @@ export namespace DataExplorerVisibilityChangedNotification {
     }
 
     export const type = new NotificationType<Params>('dataExplorer/visibilityChanged');
+}
+
+export namespace DataExplorerSetSearchNotification {
+
+    export interface Params {
+        term: string;
+        unlimited?: boolean;
+    }
+
+    export const type = new NotificationType<Params>('dataExplorer/setSearch');
 }

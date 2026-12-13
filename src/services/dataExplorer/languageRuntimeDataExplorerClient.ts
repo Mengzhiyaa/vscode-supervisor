@@ -224,9 +224,11 @@ export class DataExplorerClientInstance implements vscode.Disposable {
         return this._status;
     }
 
-    /**
-     * Gets the profile format options
-     */
+    /** Search uses the same rounding rules as the visible data cells. */
+    get dataFormatOptions(): FormatOptions {
+        return this._dataFormatOptions;
+    }
+
     get profileFormatOptions(): FormatOptions {
         return this._profileFormatOptions;
     }

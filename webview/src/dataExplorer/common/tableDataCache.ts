@@ -2,6 +2,7 @@
  *  Table data cache
  *--------------------------------------------------------------------------------------------*/
 
+import { ColumnDisplayType, parseSearchNumber, searchesMissingValues } from '@shared/dataExplorer';
 import type { SchemaColumn } from '../../dataGrid/types';
 import { WidthCalculator } from '../../dataGrid/classes/widthCalculator';
 import type { ColumnValue } from '../types';
@@ -45,6 +46,7 @@ export enum DataCellKind {
 export interface DataCell {
     formatted: string;
     kind: DataCellKind;
+    searchMatch?: boolean;
 }
 
 type UpdateListener = () => void;
@@ -105,7 +107,7 @@ export class TableDataCache {
     private _widthCalculators: WidthCalculators | undefined;
     private readonly _listeners = new Set<UpdateListener>();
     private readonly _columnSchemaCache = new Map<number, SchemaColumn>();
-    private readonly _rowLabelCache = new Map<number, string>();
+    private readonly _rowLabelCache = new Map<number, { text: string; match?: boolean }>();
     private readonly _dataColumnCache = new Map<number, Map<number, DataCell>>();
     private readonly _columnValueLengths = new Map<number, number>();
 
@@ -233,7 +235,11 @@ export class TableDataCache {
     }
 
     getRowLabel(rowIndex: number): string | undefined {
-        return this._rowLabelCache.get(rowIndex);
+        return this._rowLabelCache.get(rowIndex)?.text;
+    }
+
+    rowLabelMatches(rowIndex: number): boolean {
+        return this._rowLabelCache.get(rowIndex)?.match === true;
     }
 
     hasRowLabel(rowIndex: number): boolean {
@@ -262,7 +268,7 @@ export class TableDataCache {
         }
 
         for (let rowOffset = 0; rowOffset < rowLabels.length; rowOffset++) {
-            this._rowLabelCache.set(startRow + rowOffset, rowLabels[rowOffset] ?? '');
+            this._rowLabelCache.set(startRow + rowOffset, { text: rowLabels[rowOffset] ?? '' });
         }
 
         this._emitDidUpdate();
@@ -275,8 +281,30 @@ export class TableDataCache {
         columns: ColumnValue[][];
         columnIndices?: number[];
         rowLabels?: string[];
+        searchMatches?: boolean[][];
+        searchTerm?: string;
+        rowLabelMatches?: boolean[];
     }): boolean {
         const { startRow, rowIndices, columns, columnIndices, rowLabels } = params;
+        const term = params.searchTerm?.toLowerCase();
+        const numeric = term && parseSearchNumber(term);
+        const matches = (cell: DataCell, type?: ColumnDisplayType): boolean => {
+            if (!term) return false;
+            if (cell.kind !== DataCellKind.NON_NULL) {
+                return searchesMissingValues(term) && ![
+                    DataCellKind.INFINITY, DataCellKind.NEG_INFINITY, DataCellKind.UNKNOWN,
+                ].includes(cell.kind);
+            }
+            if (type === ColumnDisplayType.Integer || type === ColumnDisplayType.Floating ||
+                type === ColumnDisplayType.Decimal) {
+                if (!numeric) return false;
+                const value = Number(cell.formatted.replace(/,/g, ''));
+                if (value === numeric.value) return true;
+                return value > numeric.lower && value < numeric.upper;
+            }
+            return type !== ColumnDisplayType.Array && type !== ColumnDisplayType.Struct &&
+                type !== ColumnDisplayType.Unknown && cell.formatted.toLowerCase().includes(term);
+        };
         let didChange = this._dataLoadFailed;
         this._dataLoadFailed = false;
 
@@ -297,6 +325,10 @@ export class TableDataCache {
                 for (let rowOffset = 0; rowOffset < values.length; rowOffset++) {
                     const dataCell = decodeColumnValue(values[rowOffset] ?? '');
                     const rowIndex = rowIndices?.[rowOffset] ?? startRow + rowOffset;
+                    if (term || params.searchMatches) {
+                        dataCell.searchMatch = params.searchMatches?.[columnOffset]?.[rowOffset] ??
+                            matches(dataCell, this.getSchemaColumn(columnIndex)?.type_display);
+                    }
                     columnCache.set(rowIndex, dataCell);
                     maxValueLength = Math.max(maxValueLength, dataCell.formatted.length);
                 }
@@ -309,7 +341,11 @@ export class TableDataCache {
         if (rowLabels && rowLabels.length > 0) {
             for (let rowOffset = 0; rowOffset < rowLabels.length; rowOffset++) {
                 const rowIndex = rowIndices?.[rowOffset] ?? startRow + rowOffset;
-                this._rowLabelCache.set(rowIndex, rowLabels[rowOffset] ?? '');
+                const text = rowLabels[rowOffset] ?? '';
+                this._rowLabelCache.set(rowIndex, {
+                    text,
+                    match: params.rowLabelMatches?.[rowOffset] ?? (!!term && text.toLowerCase().includes(term)),
+                });
             }
             didChange = true;
         }

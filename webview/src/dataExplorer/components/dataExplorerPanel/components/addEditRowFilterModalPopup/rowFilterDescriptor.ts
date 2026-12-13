@@ -381,6 +381,9 @@ function getSearchDescrType(searchType: string): RowFilterDescrType {
  * Factory function to create a RowFilterDescriptor from a backend RowFilter.
  */
 export function getRowFilterDescriptor(backendFilter: RowFilter): RowFilterDescriptor {
+    if (!backendFilter.column_schema) {
+        throw new Error('A column filter requires a column schema');
+    }
     const commonProps: RowFilterCommonProps = {
         columnSchema: backendFilter.column_schema,
         isValid: backendFilter.is_valid,

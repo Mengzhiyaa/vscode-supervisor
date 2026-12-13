@@ -10,11 +10,11 @@ import {
     FilterComparison,
     FilterSetMembership,
     FilterTextSearch,
-    RowFilter,
     RowFilterCondition,
     RowFilterType,
     TableSchema,
 } from '../../runtime/comms/positronDataExplorerComm';
+import { isColumnFilter, type ColumnRowFilter } from '../../shared/dataExplorer';
 import { IDataImportRowFilter, IDataImportSortKey, IDataImportView } from '../../api';
 
 /**
@@ -33,7 +33,8 @@ export async function buildDataImportView(
     state: Pick<BackendState, 'row_filters' | 'sort_keys'>,
     getSchema: (columnIndices: number[]) => Promise<TableSchema>,
 ): Promise<IDataImportView | undefined> {
-    const rowFilters = state.row_filters
+    // Global search is transient. Importers reproduce only column predicates and sorts.
+    const rowFilters = state.row_filters.filter(isColumnFilter)
         .filter((filter) => filter.is_valid !== false)
         .map(toImportRowFilter);
     const sortKeys = await resolveSortKeys(state.sort_keys, getSchema);
@@ -50,7 +51,7 @@ export async function buildDataImportView(
     return { rowFilters, sortKeys };
 }
 
-function toImportRowFilter(filter: RowFilter): IDataImportRowFilter {
+function toImportRowFilter(filter: ColumnRowFilter): IDataImportRowFilter {
     const base = {
         columnName: filter.column_schema.column_name,
         columnType: filter.column_schema.type_display as string,

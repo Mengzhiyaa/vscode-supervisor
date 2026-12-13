@@ -166,6 +166,7 @@ export class DuckDBDataExplorerComm implements IDataExplorerComm {
                 formatOptions,
                 this._tableView.whereClause,
                 this._tableView.filteredRowCount,
+                this._tableView.filteredRelation,
             );
 
             this._onDidReturnColumnProfiles.fire({

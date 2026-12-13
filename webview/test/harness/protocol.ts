@@ -126,6 +126,8 @@ export interface DataExplorerSchemaColumn {
 }
 
 export interface DataExplorerBackendState {
+    global_search_rows_scanned?: number;
+    total_num_rows?: number;
     display_name: string;
     table_shape: {
         num_rows: number;
@@ -391,6 +393,7 @@ export const DataExplorerMethods = {
     sort: 'dataExplorer/sort',
     clearSort: 'dataExplorer/clearSort',
     clearFilters: 'dataExplorer/clearFilters',
+    setSearch: 'dataExplorer/setSearch',
     addFilter: 'dataExplorer/addFilter',
     updateFilter: 'dataExplorer/updateFilter',
     removeFilter: 'dataExplorer/removeFilter',

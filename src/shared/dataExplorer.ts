@@ -31,6 +31,7 @@ export enum RowFilterType {
     NotNull = 'not_null',
     Search = 'search',
     SetMembership = 'set_membership',
+    GlobalSearch = 'global_search',
 }
 
 export enum FilterComparisonOp {
@@ -130,19 +131,77 @@ export interface FilterMatchDataTypes {
     display_types: ColumnDisplayType[];
 }
 
+export interface FormatOptions {
+    large_num_digits: number;
+    small_num_digits: number;
+    max_integral_digits: number;
+    max_value_length: number;
+    thousands_sep?: string;
+}
+
+export function parseSearchNumber(term: string) {
+    const trimmed = term.trim();
+    const text = /^[+-]?\d{1,3}(,\d{3})+(\.\d*)?$/.test(trimmed)
+        ? trimmed.replace(/,/g, '') : trimmed;
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(text)) {
+        return undefined;
+    }
+    const value = Number(text);
+    const decimals = text.includes('.') ? text.length - text.indexOf('.') - 1 : 0;
+    const step = 10 ** -decimals;
+    if (!Number.isFinite(value) || !step) {
+        return undefined;
+    }
+    const epsilon = step * 1e-9;
+    const lower = value > 0 ? value - epsilon : value - step + epsilon;
+    const upper = value < 0 ? value + epsilon : value + step - epsilon;
+    return { text, decimals, value, lower, upper };
+}
+
+export function searchesMissingValues(term: string): boolean {
+    return /^(?:null|na|nan|none|nat|<na>)$/i.test(term.trim());
+}
+
+export interface FilterGlobalSearch {
+    term: string;
+    max_cells?: number;
+    format_options?: FormatOptions;
+}
+
 export type RowFilterParams =
-    FilterBetween | FilterComparison | FilterSetMembership | FilterTextSearch;
+    FilterBetween | FilterComparison | FilterSetMembership | FilterTextSearch | FilterGlobalSearch;
 
 export type ColumnFilterParams = FilterTextSearch | FilterMatchDataTypes;
 
 export interface RowFilter {
     filter_id: string;
     filter_type: RowFilterType;
-    column_schema: ColumnSchema;
+    column_schema?: ColumnSchema;
     condition: RowFilterCondition;
     is_valid?: boolean;
     error_message?: string;
     params?: RowFilterParams;
+}
+
+export type ColumnRowFilter = RowFilter & {
+    column_schema: ColumnSchema;
+    filter_type: Exclude<RowFilterType, RowFilterType.GlobalSearch>;
+};
+
+export function isColumnFilter(filter: RowFilter): filter is ColumnRowFilter {
+    return filter.filter_type !== RowFilterType.GlobalSearch && !!filter.column_schema;
+}
+
+export function globalSearch(filters: readonly RowFilter[]): FilterGlobalSearch | undefined {
+    return filters.find((f) => f.filter_type === RowFilterType.GlobalSearch)?.params as
+        FilterGlobalSearch | undefined;
+}
+
+export function supportsGlobalSearch(features?: SetRowFiltersFeatures): boolean {
+    return features?.support_status === SupportStatus.Supported &&
+        !!features.supported_types?.some((entry) =>
+            entry.row_filter_type === RowFilterType.GlobalSearch &&
+            entry.support_status === SupportStatus.Supported);
 }
 
 export interface ColumnFilter {
@@ -310,6 +369,8 @@ export interface BackendState {
     display_name: string;
     table_shape: TableShape;
     table_unfiltered_shape: TableShape;
+    total_num_rows?: number;
+    global_search_rows_scanned?: number;
     has_row_labels: boolean;
     column_filters: ColumnFilter[];
     row_filters: RowFilter[];
