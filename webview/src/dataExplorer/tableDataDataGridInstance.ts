@@ -2,6 +2,7 @@
  *  Table data data grid instance
  *--------------------------------------------------------------------------------------------*/
 
+import { globalSearch, RowFilterType } from '@shared/dataExplorer';
 import { derived, get, writable, type Readable, type Writable } from 'svelte/store';
 import {
     ClipboardCell,
@@ -294,6 +295,10 @@ export class TableDataDataGridInstance extends DataGridInstance {
         return dataCell.formatted;
     }
 
+    override rowHeaderMatches(rowIndex: number): boolean {
+        return this._tableDataCache.rowLabelMatches(rowIndex);
+    }
+
     override rowHeader(rowIndex: number): string {
         if (!this._tableDataCache.hasRowLabels) {
             return `${rowIndex}`;
@@ -395,6 +400,8 @@ export class TableDataDataGridInstance extends DataGridInstance {
         columns: ColumnValue[][];
         columnIndices?: number[];
         rowLabels?: string[];
+        searchMatches?: boolean[][];
+        rowLabelMatches?: boolean[];
         schema?: SchemaColumn[];
         requestId: number;
         generation: number;
@@ -412,7 +419,12 @@ export class TableDataDataGridInstance extends DataGridInstance {
             this.handleSchemaUpdate(params.schema);
         }
 
+        const filters = get(this._stores.state).backendState?.row_filters ?? [];
+        const validSearch = !filters.some((f) => f.filter_type === RowFilterType.GlobalSearch && f.is_valid === false);
         this._tableDataCache.applyDataUpdate({
+            searchTerm: validSearch ? globalSearch(filters)?.term : undefined,
+            searchMatches: params.searchMatches,
+            rowLabelMatches: params.rowLabelMatches,
             startRow: params.startRow,
             rowIndices: params.rowIndices,
             columns: params.columns,

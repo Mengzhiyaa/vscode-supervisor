@@ -366,6 +366,7 @@
                 <div
                     bind:this={contentRef}
                     class="text-value"
+                    class:search-match={dataCell?.searchMatch}
                     class:special-value={isSpecialValue}
                     title={!instance.hoverManager ? value : undefined}
                 >
@@ -402,6 +403,11 @@
 </div>
 
 <style>
+    .search-match {
+        background-color: var(--vscode-editor-findMatchHighlightBackground, rgba(255, 191, 0, 0.35));
+        outline: 1px solid var(--vscode-editor-findMatchHighlightBorder, transparent);
+    }
+
     .data-grid-row-cell {
         position: absolute;
         background-color: var(

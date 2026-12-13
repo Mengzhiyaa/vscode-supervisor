@@ -84,6 +84,8 @@ export function createDataExplorerBackendState(
         has_row_labels: overrides.has_row_labels ?? false,
         column_filters: overrides.column_filters ?? [],
         row_filters: overrides.row_filters ?? [],
+        global_search_rows_scanned: overrides.global_search_rows_scanned,
+        total_num_rows: overrides.total_num_rows,
         sort_keys: overrides.sort_keys ?? [],
         supported_features: overrides.supported_features ?? {
             search_schema: {

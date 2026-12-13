@@ -6,6 +6,7 @@
 import * as vscode from 'vscode';
 import { ColumnProfileType, ExportFormat, SearchSchemaSortOrder } from '../../shared/dataExplorer';
 import type {
+    FormatOptions,
     BackendState,
     CodeSyntaxName,
     ColumnFilter,
@@ -51,6 +52,8 @@ export type {
     SummaryStatsOther,
     SummaryStatsString,
     ExportDataSelectionFeatures,
+    FilterGlobalSearch,
+    FormatOptions,
     FilterBetween,
     FilterComparison,
     FilterMatchDataTypes,
@@ -137,6 +140,7 @@ export interface TableSchema {
  */
 export interface TableData {
     columns: Array<Array<ColumnValue>>;
+    search_matches?: boolean[][];
 }
 
 /**
@@ -144,17 +148,7 @@ export interface TableData {
  */
 export interface TableRowLabels {
     row_labels: Array<Array<string>>;
-}
-
-/**
- * Formatting options for returning data values as strings
- */
-export interface FormatOptions {
-    large_num_digits: number;
-    small_num_digits: number;
-    max_integral_digits: number;
-    max_value_length: number;
-    thousands_sep?: string;
+    search_matches?: boolean[][];
 }
 
 /**

@@ -1248,6 +1248,12 @@
           "maximum": 1024,
           "description": "Maximum decompressed size in MB accepted for gzip data files."
         },
+        "dataExplorer.search.maxCells": {
+          "type": "integer",
+          "default": 10000000,
+          "minimum": 0,
+          "description": "%supervisor.dataExplorer.search.maxCells%"
+        },
         "dataExplorer.enablePreview": {
           "type": "boolean",
           "default": false,

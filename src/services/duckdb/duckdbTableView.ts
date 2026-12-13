@@ -23,7 +23,8 @@ import {
 } from './valueFormatting';
 import { createDuckDBReadPlan, type IDuckDBReadPlan } from './duckdbReadPlan';
 import { readXlsxWorksheetMetadata, type XlsxWorksheetMetadata } from './xlsxWorkbook';
-import { escapeIdentifier, escapeValue, buildWhereClause, buildCountQuery } from './sqlBuilder';
+import { globalSearch, isColumnFilter } from '../../shared/dataExplorer';
+import { escapeIdentifier, escapeValue, buildWhereClause, buildCountQuery, searchPredicate } from './sqlBuilder';
 import {
     ColumnSchema,
     ColumnDisplayType,
@@ -191,6 +192,12 @@ export class DuckDBTableView {
 
     // Cached clause strings for performance (aligned with positron)
     private _whereClause = '';
+    private _searchRowsScanned?: number;
+    private _filteredRelation?: string;
+
+    get filteredRelation(): string | undefined {
+        return this._filteredRelation;
+    }
     private _sortClause = '';
 
     /** Import options for delimited files */
@@ -269,7 +276,6 @@ export class DuckDBTableView {
                     let committed = false;
                     try {
                         staged._rowFilters = optionsChanged ? [] : this._rowFilters;
-                        staged._rebuildWhereClause();
                         await staged._importFile(options, cancellation.token, progress);
                         throwIfImportCancelled(cancellation.token);
                         const notifyTextImport =
@@ -295,7 +301,9 @@ export class DuckDBTableView {
                             this._sortKeys = [];
                             this._columnFilters = [];
                         }
-                        this._rebuildWhereClause();
+                        this._whereClause = staged._whereClause;
+                        this._searchRowsScanned = staged._searchRowsScanned;
+                        this._filteredRelation = staged._filteredRelation;
                         this._rebuildSortClause();
                         committed = true;
                         if (notifyTextImport) {
@@ -718,14 +726,52 @@ export class DuckDBTableView {
         await this._updateFilteredCount(token);
     }
 
-    private async _updateFilteredCount(token?: vscode.CancellationToken): Promise<void> {
-        if (this._rowFilters.length > 0) {
-            const countSql = `SELECT COUNT(*) AS cnt FROM ${escapeIdentifier(this._tableName)}${this._whereClause}`;
-            const filteredResult = await this._duckdb.query(countSql, token);
-            this._filteredRowCount = Number(getFirstRowValue(filteredResult, ['cnt']) ?? 0);
-        } else {
-            this._filteredRowCount = this._unfilteredRowCount;
+    private async _updateFilteredCount(
+        token?: vscode.CancellationToken,
+        filters = this._rowFilters,
+    ): Promise<void> {
+        const columns = buildWhereClause(filters.filter(isColumnFilter));
+        let where = columns ? '\n' + columns : '';
+        let scanned: number | undefined;
+        const relation = await this._relation(token);
+        const search = globalSearch(filters);
+        if (search?.term) {
+            const expressions = this._fullSchema.map((column) => searchPredicate(column, search));
+            const predicate = '(' + (expressions.join(' OR ') || 'FALSE') + ')';
+            const limit = search.max_cells ?? 0;
+            const rows = Math.floor(limit / Math.max(1, this._fullSchema.length));
+            if (Number.isSafeInteger(limit) && limit > 0 && rows < this._unfilteredRowCount) {
+                // Limit the candidates after column filters, before text matching or sorting.
+                const order = this._getReadPlan().rowOrder;
+                const count = await this._duckdb.query(
+                    `SELECT count(*) AS cnt FROM ${relation}${where}`, token,
+                );
+                if (Number(getFirstRowValue(count, ['cnt'])) > rows) {
+                    scanned = rows;
+                    const names = new Set(this._fullSchema.map((col) => col.column_name.toLowerCase()));
+                    let key = '__search_ordinal';
+                    while (names.has(key)) key += '_';
+                    const ordinal = escapeIdentifier(key);
+                    const candidates = `SELECT ${order} AS ${ordinal}, * FROM ${relation}` +
+                        `${where} ORDER BY ${order} LIMIT ${rows}`;
+                    where = `\nWHERE ${order} IN (SELECT ${ordinal} FROM (${candidates}) AS candidates WHERE ${predicate})`;
+                }
+            }
+            if (scanned === undefined) {
+                where += (columns ? ' AND ' : '\nWHERE ') + predicate;
+            }
         }
+        let count = this._unfilteredRowCount;
+        if (where) {
+            const result = await this._duckdb.query(`SELECT COUNT(*) AS cnt FROM ${relation}${where}`, token);
+            count = Number(getFirstRowValue(result, ['cnt']) ?? 0);
+        }
+        // Publish the new filter and count together only after the query succeeds.
+        this._rowFilters = filters;
+        this._searchRowsScanned = scanned;
+        this._filteredRelation = scanned === undefined ? undefined : relation;
+        this._whereClause = where;
+        this._filteredRowCount = count;
     }
 
     // =========================================================================
@@ -746,6 +792,9 @@ export class DuckDBTableView {
             has_row_labels: false,
             column_filters: this._columnFilters,
             row_filters: this._rowFilters,
+            ...(this._searchRowsScanned !== undefined && {
+                global_search_rows_scanned: this._searchRowsScanned,
+            }),
             sort_keys: this._sortKeys,
             supported_features: this._getSupportedFeatures(),
             connected: true,
@@ -807,6 +856,13 @@ export class DuckDBTableView {
             ].includes(schema.type_display);
             return `${text ? `CAST(${quotedName} AS VARCHAR)` : quotedName} AS c${i}`;
         });
+        const search = globalSearch(this._rowFilters);
+        if (search?.term) {
+            columns.forEach((column, i) => {
+                const predicate = searchPredicate(this._fullSchema[column.column_index], search);
+                selectors.push(`coalesce(${predicate}, false) AS m${i}`);
+            });
+        }
         const query =
             `SELECT ${selectors.join(', ')} FROM ${await this._relation()}` +
             `${this._whereClause}${this._sortClause} LIMIT ${numRows} OFFSET ${lowerLimit}`;
@@ -816,8 +872,16 @@ export class DuckDBTableView {
             const column = columns[i];
             const displayType = this._fullSchema[column.column_index].type_display;
             const field = rows.getChildAt(i);
+            const matchField = search?.term ? rows.getChildAt(columns.length + i) : undefined;
+            const matches: boolean[] = [];
+            if (matchField) {
+                (result.search_matches ??= []).push(matches);
+            }
             const format = (absIndex: number): ColumnValue => {
                 const index = absIndex - lowerLimit;
+                if (matchField) {
+                    matches.push(index >= 0 && index < rows.numRows && !!matchField.get(index));
+                }
                 return index < 0 || index >= rows.numRows || !field?.isValid(index)
                     ? SENTINEL_NULL
                     : this._formatValue(field.get(index), displayType, formatOptions);
@@ -911,27 +975,13 @@ export class DuckDBTableView {
     }
 
     async setRowFilters(filters: RowFilter[]): Promise<FilterResult> {
-        this._rowFilters = filters;
-        this._rebuildWhereClause();
-        await this._updateFilteredCount();
+        await this._updateFilteredCount(undefined, filters);
 
         const hasErrors = filters.some((f) => f.is_valid === false);
         return {
             selected_num_rows: this._filteredRowCount,
             had_errors: hasErrors,
         };
-    }
-
-    /**
-     * Rebuild the cached WHERE clause string from current filters.
-     */
-    private _rebuildWhereClause(): void {
-        if (this._rowFilters.length === 0) {
-            this._whereClause = '';
-            return;
-        }
-        const clause = buildWhereClause(this._rowFilters);
-        this._whereClause = clause ? `\n${clause}` : '';
     }
 
     /**
@@ -1214,7 +1264,13 @@ export class DuckDBTableView {
 
         const result: string[] = ['SELECT * ', `FROM "${escapedFilename}"`];
 
-        if (this._whereClause) {
+        if (this._searchRowsScanned !== undefined) {
+            const columns = buildWhereClause(this._rowFilters.filter(isColumnFilter));
+            const search = globalSearch(this._rowFilters)!;
+            const predicate = this._fullSchema.map((column) => searchPredicate(column, search)).join(' OR ');
+            result[1] = `FROM (SELECT * FROM "${escapedFilename}" ${columns} LIMIT ${this._searchRowsScanned}) AS candidates`;
+            result.push(`WHERE (${predicate})`);
+        } else if (this._whereClause) {
             // Use the cached clause, clean up newlines
             const whereClause = this._whereClause.replace(/\n/g, ' ').trim();
             result.push(whereClause);
@@ -1338,6 +1394,10 @@ export class DuckDBTableView {
                     },
                     {
                         row_filter_type: RowFilterType.Search,
+                        support_status: SupportStatus.Supported,
+                    },
+                    {
+                        row_filter_type: RowFilterType.GlobalSearch,
                         support_status: SupportStatus.Supported,
                     },
                     {

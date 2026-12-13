@@ -4,6 +4,8 @@
 -->
 <script lang="ts">
     import { tick } from 'svelte';
+    import { isColumnFilter, supportsGlobalSearch } from '@shared/dataExplorer';
+    import SearchAllColumns from './SearchAllColumns.svelte';
     import { getDataExplorerContext } from '../../../../positronDataExplorerContext';
     import RowFilterWidget from './components/rowFilterWidget.svelte';
     import AddEditRowFilterModalPopup from '../addEditRowFilterModalPopup/addEditRowFilterModalPopup.svelte';
@@ -62,7 +64,7 @@
     });
 
     const rowFilterDescriptors = $derived(
-        $rowFilters.map((filter) => ({
+        $rowFilters.filter(isColumnFilter).map((filter) => ({
             filter,
             descriptor: getRowFilterDescriptor(filter),
         })),
@@ -361,11 +363,14 @@
     >
         <span class="codicon codicon-positron-row-filter"></span>
         {#if hasFilters}
-            <span class="counter">{$rowFilters.length}</span>
+            <span class="counter">{rowFilterDescriptors.length}</span>
         {/if}
     </button>
 
     <div class="filter-entries" bind:this={filterEntriesRef}>
+        {#if supportsGlobalSearch($explorerState.backendState?.supported_features?.set_row_filters)}
+            <SearchAllColumns />
+        {/if}
         {#if !rowFiltersHidden}
             {#each rowFilterDescriptors as entry (entry.filter.filter_id)}
                 <RowFilterWidget

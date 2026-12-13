@@ -31,8 +31,8 @@ export class ColumnProfileEvaluator {
         formatOptions: FormatOptions,
         whereClause = '',
         filteredRowCount?: number,
+        relation = quoteIdentifier(tableName),
     ): Promise<ColumnProfileResult[]> {
-        const relation = quoteIdentifier(tableName);
         const runQuery = async (sql: string): Promise<Record<string, unknown>[]> => {
             const result = await this._duckdb.query(sql);
             return Array.from({ length: result.numRows }, (_, index) => {
