@@ -328,6 +328,7 @@ suite('[Unit] Runtime discovery cache', () => {
                 ) => {
                     registered.push(metadata);
                 },
+                unregisterDiscoveredRuntime: () => {},
             } as any,
             logChannel(),
         );
@@ -375,6 +376,29 @@ suite('[Unit] Runtime discovery cache', () => {
 
         assert.strictEqual(recommendations[0]?.runtimePath, workspaceInstallation.path);
         assert.strictEqual(registered.at(-1)?.runtimePath, workspaceInstallation.path);
+        assert.strictEqual(
+            recommendations[0].startupBehavior,
+            LanguageRuntimeStartupBehavior.Explicit,
+        );
+
+        manager.registerRuntimeProvider({
+            ...provider,
+            workspaceRecommendationBehavior: LanguageRuntimeStartupBehavior.Immediate,
+        });
+        const [recommendation] = await manager.recommendWorkspaceRuntimes([]);
+        assert.strictEqual(
+            recommendation.startupBehavior,
+            LanguageRuntimeStartupBehavior.Immediate,
+        );
+        assert.strictEqual(recommendation.cacheable, false);
+        assert.strictEqual(
+            registered.at(-1)?.startupBehavior,
+            LanguageRuntimeStartupBehavior.Explicit,
+        );
+        assert.strictEqual(
+            manager.getRuntime(recommendation.runtimeId)?.startupBehavior,
+            LanguageRuntimeStartupBehavior.Explicit,
+        );
         manager.dispose();
     });
 });

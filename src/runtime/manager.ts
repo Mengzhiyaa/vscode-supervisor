@@ -416,7 +416,15 @@ export class RuntimeManager implements vscode.Disposable, IRuntimeManager {
                 installation,
                 metadata,
             );
-            recommendations.push(metadata);
+            recommendations.push(
+                provider.workspaceRecommendationBehavior
+                    ? {
+                          ...metadata,
+                          startupBehavior: provider.workspaceRecommendationBehavior,
+                          cacheable: false,
+                      }
+                    : metadata,
+            );
         }
 
         return recommendations;

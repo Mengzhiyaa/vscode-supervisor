@@ -238,6 +238,10 @@ export class RuntimeStartupService implements vscode.Disposable {
         if (onDidRegisterRuntimeProvider) {
             this._disposables.push(
                 onDidRegisterRuntimeProvider((languageId) => {
+                    // A language extension can finish activation after the initial folder scan.
+                    if (this._startupPromise) {
+                        this._scheduleWorkspaceRecommendationSignalsRefresh();
+                    }
                     void this._retryPendingRestoredSessions(languageId).catch((error) => {
                         this._outputChannel.error(
                             `[RuntimeStartup] Failed to retry deferred ${languageId} sessions: ${getErrorMessage(error)}`,
@@ -336,6 +340,9 @@ export class RuntimeStartupService implements vscode.Disposable {
                 activeSession && this._canUseForAffiliation(activeSession)
                     ? activeSession.runtimeMetadata
                     : undefined,
+            ) ??
+            this._runtimeManager.runtimes.find(
+                (runtime) => runtime.languageId === languageId && runtime.workspacePinned,
             ) ??
             registered(this.getAffiliatedRuntimeMetadata(languageId)) ??
             registered(this._mostRecentlyStartedRuntimesByLanguageId.get(languageId)) ??
@@ -1403,22 +1410,49 @@ export class RuntimeStartupService implements vscode.Disposable {
         affiliation: IAffiliatedRuntimeMetadata,
         activate: boolean,
     ): Promise<void> {
-        const metadata = affiliation.metadata;
-        if (metadata.startupBehavior === LanguageRuntimeStartupBehavior.Manual) {
-            return;
+        const { languageId, extensionId } = affiliation.metadata;
+        if (!this._runtimeManager.getRuntimeProvider(languageId) && extensionId) {
+            try {
+                await this._activateExtension(extensionId, languageId);
+            } catch (error) {
+                this._outputChannel.warn(
+                    `[RuntimeStartup] Failed to activate ${extensionId}: ${getErrorMessage(error)}`,
+                );
+            }
         }
 
-        affiliation.lastStarted = Date.now();
-        await this._context.workspaceState.update(
-            this._storageKeyForLanguage(metadata.languageId),
+        await this._autoStartRuntime(
+            affiliation.metadata,
+            `Affiliated ${affiliation.metadata.languageName} runtime for workspace`,
+            activate,
             affiliation,
         );
+    }
 
-        await this._autoStartRuntime(
-            metadata,
-            `Affiliated ${metadata.languageName} runtime for workspace`,
-            activate,
-        );
+    private async _lookupPinnedRuntime(
+        languageId: string,
+        lookup: () => Promise<LanguageRuntimeMetadata | undefined>,
+    ): Promise<LanguageRuntimeMetadata | undefined> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const pinned = await Promise.race([
+                lookup(),
+                new Promise<never>((_, reject) => {
+                    timer = setTimeout(
+                        () => reject(new Error('Interpreter lookup timed out')),
+                        20_000,
+                    );
+                }),
+            ]);
+            return pinned?.languageId === languageId ? pinned : undefined;
+        } catch (error) {
+            this._outputChannel.warn(
+                `[RuntimeStartup] Failed to resolve pinned ${languageId}: ${getErrorMessage(error)}`,
+            );
+            return undefined;
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     private async _startRecommendedLanguageRuntimes(): Promise<void> {
@@ -1552,6 +1586,7 @@ export class RuntimeStartupService implements vscode.Disposable {
         metadata: LanguageRuntimeMetadata,
         source: string,
         activate: boolean,
+        affiliation?: IAffiliatedRuntimeMetadata,
     ): Promise<void> {
         if (this._hasOutstandingSessionRestores()) {
             this._outputChannel.debug(
@@ -1561,11 +1596,38 @@ export class RuntimeStartupService implements vscode.Disposable {
             return;
         }
 
-        if (this._getStartupBehavior(metadata.languageId) === LanguageStartupBehavior.Disabled) {
+        if (!this._isAutoStartupAllowed(metadata.languageId)) {
             return;
         }
 
-        const provider = this._runtimeManager.getRuntimeProvider(metadata.languageId);
+        const { languageId } = metadata;
+        const provider = this._runtimeManager.getRuntimeProvider(languageId);
+        // Discovery order can differ between a cold scan and cached or dynamic results.
+        // A saved affiliation must be checked against today's settings, even if it was pinned.
+        if (affiliation || metadata.startupBehavior === LanguageRuntimeStartupBehavior.Implicit) {
+            const registered =
+                !affiliation &&
+                this._runtimeManager.runtimes.find(
+                    (runtime) => runtime.languageId === languageId && runtime.workspacePinned,
+                );
+            if (registered) {
+                metadata = registered;
+            } else if (provider?.pinnedWorkspaceRuntime) {
+                metadata =
+                    (await this._lookupPinnedRuntime(
+                        languageId,
+                        provider.pinnedWorkspaceRuntime.bind(provider),
+                    )) ?? metadata;
+            }
+            if (
+                this._runtimeManager.getRuntimeProvider(languageId) !== provider ||
+                this._sessionManager.hasStartingOrRunningConsole(languageId) ||
+                this._hasOutstandingSessionRestores() ||
+                metadata.startupBehavior === LanguageRuntimeStartupBehavior.Manual
+            ) {
+                return;
+            }
+        }
         if (provider) {
             const installation = provider.restoreInstallationFromMetadata?.(metadata);
             if (installation) {
@@ -1578,6 +1640,14 @@ export class RuntimeStartupService implements vscode.Disposable {
                     return;
                 }
             }
+        }
+
+        if (affiliation) {
+            await this._context.workspaceState.update(this._storageKeyForLanguage(languageId), {
+                ...affiliation,
+                metadata,
+                lastStarted: Date.now(),
+            });
         }
 
         this._outputChannel.info(
@@ -1763,11 +1833,8 @@ export class RuntimeStartupService implements vscode.Disposable {
             !this.getAffiliatedRuntimeMetadata(metadata.languageId) &&
             !this._sessionManager.implicitStartupSuppressed
         ) {
-            await this._autoStartRuntime(
-                metadata,
-                `A file or workspace signal with the language ID ${metadata.languageId} was already present when the runtime was discovered.`,
-                true,
-            );
+            // Share the editor guard while a configured interpreter is being resolved.
+            await this._autoStartEncounteredLanguage(metadata.languageId);
         }
     }
 
