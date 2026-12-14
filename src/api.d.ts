@@ -170,6 +170,8 @@ export interface LanguageRuntimeMetadata {
     sessionLocation?: LanguageRuntimeSessionLocation;
     startupBehavior: LanguageRuntimeStartupBehavior;
     cacheable?: boolean;
+    /** Explicitly selected by the workspace, ahead of previous session history. */
+    workspacePinned?: boolean;
     extraRuntimeData?: unknown;
 }
 /**
@@ -343,6 +345,10 @@ export interface ILanguageRuntimeProvider<TInstallation = unknown> {
      */
     setWorkingDirectory?(session: ILanguageRuntimeSession, workingDirectory: string): Promise<void>;
     shouldRecommendForWorkspace?(): Promise<boolean>;
+    /** Applies only to a positive workspace recommendation, never to cached discovery. */
+    readonly workspaceRecommendationBehavior?: LanguageRuntimeStartupBehavior;
+    /** Resolve an explicitly configured interpreter before starting a saved affiliation. */
+    pinnedWorkspaceRuntime?(): Promise<LanguageRuntimeMetadata | undefined>;
     getDiscoveryRootSignature?(): Promise<RuntimeRootSignature>;
     getSessionIdPrefix?(sessionMode: LanguageSessionMode): string;
     /** Publishes installations discovered after the initial enumeration settles. */

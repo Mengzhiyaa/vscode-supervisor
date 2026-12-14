@@ -1130,6 +1130,104 @@ suite('[Unit] runtime startup', () => {
         startupService.dispose();
     });
 
+    test('an editor uses the pinned runtime even when dynamic discovery registers another first', async () => {
+        const first = makeRuntimeMetadata({
+            runtimeId: 'pixi',
+            startupBehavior: LanguageRuntimeStartupBehavior.Implicit,
+        });
+        const pinned = { ...first, runtimeId: 'pinned', workspacePinned: true };
+        const runtimes = [first];
+        const context = makeContext();
+        const log = makeNoopLogChannel();
+        const sessions = makeSessionManager();
+        const starts: string[] = [];
+        sessions.value.autoStartRuntime = async (metadata: LanguageRuntimeMetadata) => {
+            starts.push(metadata.runtimeId);
+        };
+        let lookups = 0;
+        const provider = {
+            async pinnedWorkspaceRuntime() {
+                lookups++;
+                return pinned;
+            },
+        };
+        const service = new RuntimeStartupService(
+            context,
+            { ...makeRuntimeManager(), runtimes, getRuntimeProvider: () => provider },
+            sessions.value,
+            makeNewFolderService(context, log),
+            log,
+            createMemento(),
+        );
+        try {
+            const startup = service as any;
+            startup._startupPhase = RuntimeStartupPhase.Complete;
+            startup._getStartupBehavior = () => LanguageStartupBehavior.Auto;
+            await startup._autoStartEncounteredLanguage('r');
+            runtimes.push(pinned);
+            await startup._autoStartEncounteredLanguage('r');
+            assert.deepStrictEqual(starts, ['pinned', 'pinned']);
+            assert.strictEqual(lookups, 1);
+        } finally {
+            service.dispose();
+        }
+    });
+
+    test('uses a valid pin before an affiliation and falls back when lookup fails', async () => {
+        const saved = makeRuntimeMetadata({
+            runtimeId: 'saved',
+            startupBehavior: LanguageRuntimeStartupBehavior.Implicit,
+        });
+        const pinned = { ...saved, runtimeId: 'pinned', workspacePinned: true };
+        const key = 'vscode-supervisor.affiliatedRuntimeMetadata.v1.r';
+        const context = makeContext(
+            {},
+            { [key]: { metadata: saved, lastUsed: 10, lastStarted: 5 } },
+        );
+        const log = makeNoopLogChannel();
+        const sessions = makeSessionManager();
+        const starts: string[] = [];
+        sessions.value.autoStartRuntime = async (metadata: LanguageRuntimeMetadata) => {
+            starts.push(metadata.runtimeId);
+        };
+        const provider = { pinnedWorkspaceRuntime: async () => pinned };
+        const service = new RuntimeStartupService(
+            context,
+            {
+                ...makeRuntimeManager(),
+                getRuntimeProvider: () => provider,
+                getRuntime: (id: string) => (id === saved.runtimeId ? saved : pinned),
+                runtimes: [saved, pinned],
+            },
+            sessions.value,
+            makeNewFolderService(context, log),
+            log,
+            createMemento(),
+        );
+        try {
+            const startup = service as any;
+            assert.strictEqual(service.getPreferredRuntime('r')?.runtimeId, 'pinned');
+            startup._getStartupBehavior = () => LanguageStartupBehavior.Manual;
+            await startup._startAffiliatedLanguageRuntimes();
+            assert.deepStrictEqual(starts, []);
+            startup._getStartupBehavior = () => LanguageStartupBehavior.Auto;
+            await startup._startAffiliatedLanguageRuntimes();
+            assert.strictEqual(service.getAffiliatedRuntimeMetadata('r')?.runtimeId, 'pinned');
+            await context.workspaceState.update(key, {
+                metadata: saved,
+                lastUsed: 10,
+                lastStarted: 5,
+            });
+            provider.pinnedWorkspaceRuntime = async () => {
+                throw new Error('Unavailable');
+            };
+            await startup._startAffiliatedLanguageRuntimes();
+            assert.deepStrictEqual(starts, ['pinned', 'saved']);
+        } finally {
+            service.dispose();
+        }
+    });
+
     test('starts the primary affiliated runtime synchronously and secondary runtimes in background', async () => {
         const rRuntime = makeRuntimeMetadata({
             runtimeId: 'r-primary',
