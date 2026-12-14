@@ -59,7 +59,10 @@
         ActivityItemPrompt,
         type ILanguageRuntimeMessageOutputData,
     } from './classes';
-    import type { ConsoleThemeData } from '$lib/monaco/languageSupport';
+    import {
+        replaceLanguageTextMateGrammars,
+        type ConsoleThemeData,
+    } from '$lib/monaco/languageSupport';
     import { localize } from '$lib/localization';
 
     const promptInputs: PromptInputControllers = new Map();
@@ -301,9 +304,7 @@
         globalThis.__arkLanguageMonacoSupportModules = {
             ...(params?.modules ?? {}),
         };
-        globalThis.__arkLanguageTextMateGrammars = {
-            ...(params?.grammars ?? {}),
-        };
+        replaceLanguageTextMateGrammars({ ...params?.grammars });
         languageAssetsVersion += 1;
     }
 

@@ -4,6 +4,7 @@ import {
     ensureLanguageTextMateTokenizerReady,
     getLanguageTextMateGrammarDefinition,
     getTextMateThemeRules,
+    replaceLanguageTextMateGrammars,
 } from './textMateTokenization';
 import type { ConsoleThemeData } from '@shared/console';
 export type { ConsoleThemeData, ConsoleThemeRule } from '@shared/console';
@@ -69,6 +70,7 @@ export {
     ensureLanguageTextMateTokenizerReady,
     getLanguageTextMateGrammarDefinition,
     getTextMateThemeRules,
+    replaceLanguageTextMateGrammars,
     type LanguageTextMateGrammarDefinition,
 };
 

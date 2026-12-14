@@ -1,13 +1,7 @@
-import { createOnigScanner, createOnigString, loadWASM } from 'vscode-oniguruma';
-import {
-    INITIAL,
-    Registry,
-    type IGrammar,
-    type IRawGrammar,
-    type StateStack,
-} from 'vscode-textmate';
+import type { StateStack } from 'vscode-textmate';
+import { loadWASM, type Grammar, type ITextMateWasm } from 'vscode-textmate/wasm';
+import textMateWasmUrl from 'vscode-textmate/release/wasm/vscode-textmate.wasm?url';
 import type * as MonacoTypes from 'monaco-editor/editor';
-import onigWasmUrl from 'vscode-oniguruma/release/onig.wasm?url';
 import type { ConsoleThemeData } from './languageSupport';
 
 type MonacoApi = typeof import('monaco-editor/editor');
@@ -17,16 +11,13 @@ export interface LanguageTextMateGrammarDefinition {
     grammarUrl: string;
 }
 
-type TokenizerCacheEntry = {
-    grammarUrl: string;
-    scopeName: string;
-    requestId: symbol;
+type TokenizerCacheEntry = LanguageTextMateGrammarDefinition & {
     promise: Promise<void>;
+    registration?: { provider: MonacoTypes.IDisposable; grammar: Grammar };
 };
 
 const tokenizerCache = new Map<string, TokenizerCacheEntry>();
-const grammarCache = new Map<string, Promise<IRawGrammar>>();
-let onigWasmReadyPromise: Promise<void> | undefined;
+let textMateWasmPromise: Promise<ITextMateWasm> | undefined;
 
 function normalizeLanguageId(languageId: string): string {
     return languageId.trim().toLowerCase();
@@ -90,64 +81,42 @@ async function loadText(url: string): Promise<string> {
     });
 }
 
-async function ensureOnigWasmReady(): Promise<void> {
-    if (onigWasmReadyPromise) {
-        return onigWasmReadyPromise;
+function ensureTextMateWasmReady(): Promise<ITextMateWasm> {
+    // A grammar and its line states must belong to the same WASM instance.
+    if (!textMateWasmPromise) {
+        textMateWasmPromise = loadArrayBuffer(textMateWasmUrl)
+            .then((data) => loadWASM(data))
+            .catch((error) => {
+                textMateWasmPromise = undefined;
+                throw error;
+            });
     }
-
-    onigWasmReadyPromise = (async () => {
-        const wasmArrayBuffer = await loadArrayBuffer(onigWasmUrl);
-        await loadWASM({ data: wasmArrayBuffer });
-    })().catch((error) => {
-        onigWasmReadyPromise = undefined;
-        throw error;
-    });
-
-    return onigWasmReadyPromise;
-}
-
-async function loadGrammar(definition: LanguageTextMateGrammarDefinition): Promise<IRawGrammar> {
-    const existingPromise = grammarCache.get(definition.grammarUrl);
-    if (existingPromise) {
-        return existingPromise;
-    }
-
-    const loadPromise = (async () => {
-        const grammarText = await loadText(definition.grammarUrl);
-        return JSON.parse(grammarText) as IRawGrammar;
-    })().catch((error) => {
-        const currentPromise = grammarCache.get(definition.grammarUrl);
-        if (currentPromise === loadPromise) {
-            grammarCache.delete(definition.grammarUrl);
-        }
-        throw error;
-    });
-
-    grammarCache.set(definition.grammarUrl, loadPromise);
-    return loadPromise;
+    return textMateWasmPromise;
 }
 
 async function loadGrammarInstance(
     definition: LanguageTextMateGrammarDefinition,
-): Promise<IGrammar | null> {
-    await ensureOnigWasmReady();
-    const rawGrammar = await loadGrammar(definition);
-
-    const registry = new Registry({
-        onigLib: Promise.resolve({
-            createOnigScanner,
-            createOnigString,
-        }),
-        loadGrammar: async (scopeName: string): Promise<IRawGrammar | null> => {
-            if (scopeName === definition.scopeName) {
-                return rawGrammar;
-            }
-
-            return null;
-        },
+): Promise<{ grammar: Grammar; initial: StateStack }> {
+    const [tm, text] = await Promise.all([
+        ensureTextMateWasmReady(),
+        loadText(definition.grammarUrl),
+    ]);
+    const registry = new tm.Registry({
+        // The loader selects JSON by extension. Webview URLs can contain query strings.
+        loadGrammar: async (scopeName) =>
+            scopeName === definition.scopeName ? tm.parseRawGrammar(text, 'grammar.json') : null,
     });
 
-    return registry.loadGrammar(definition.scopeName);
+    try {
+        const grammar = await registry.loadGrammar(definition.scopeName);
+        if (!grammar) {
+            throw new Error(`Failed to load grammar '${definition.scopeName}'`);
+        }
+        return { grammar, initial: tm.INITIAL };
+    } finally {
+        // WASM grammars remain usable after their registry is released.
+        registry.dispose();
+    }
 }
 
 function scopesToMonacoToken(scopes: string[], rootScopeName: string): string {
@@ -164,11 +133,12 @@ function registerTextMateTokensProvider(
     monaco: MonacoApi,
     languageId: string,
     rootScopeName: string,
-    grammar: IGrammar,
-): void {
-    monaco.languages.setTokensProvider(languageId, {
+    grammar: Grammar,
+    initial: StateStack,
+): MonacoTypes.IDisposable {
+    return monaco.languages.setTokensProvider(languageId, {
         getInitialState(): MonacoTypes.languages.IState {
-            return new TextMateState(INITIAL);
+            return new TextMateState(initial);
         },
 
         tokenize(
@@ -200,6 +170,32 @@ export function getLanguageTextMateGrammarDefinition(
     return globalThis.__arkLanguageTextMateGrammars?.[normalizedLanguageId];
 }
 
+function invalidateStaleTokenizer(
+    languageId: string,
+    definition: LanguageTextMateGrammarDefinition | undefined,
+): void {
+    const entry = tokenizerCache.get(languageId);
+    if (
+        !entry ||
+        (entry.grammarUrl === definition?.grammarUrl && entry.scopeName === definition?.scopeName)
+    ) {
+        return;
+    }
+    tokenizerCache.delete(languageId);
+    entry.registration?.provider.dispose();
+    entry.registration?.grammar.dispose();
+}
+
+export function replaceLanguageTextMateGrammars(
+    grammars: Record<string, LanguageTextMateGrammarDefinition>,
+): void {
+    globalThis.__arkLanguageTextMateGrammars = grammars;
+    // Inactive languages may never request a tokenizer again after an asset refresh.
+    for (const languageId of tokenizerCache.keys()) {
+        invalidateStaleTokenizer(languageId, grammars[languageId]);
+    }
+}
+
 export async function ensureLanguageTextMateTokenizerReady(
     monaco: MonacoApi,
     languageId: string,
@@ -210,59 +206,51 @@ export async function ensureLanguageTextMateTokenizerReady(
     }
 
     const definition = getLanguageTextMateGrammarDefinition(normalizedLanguageId);
+    invalidateStaleTokenizer(normalizedLanguageId, definition);
     if (!definition) {
-        tokenizerCache.delete(normalizedLanguageId);
         return;
     }
 
     const existingEntry = tokenizerCache.get(normalizedLanguageId);
-    if (
-        existingEntry &&
-        existingEntry.grammarUrl === definition.grammarUrl &&
-        existingEntry.scopeName === definition.scopeName
-    ) {
+    if (existingEntry) {
         return existingEntry.promise;
     }
 
-    const requestId = Symbol(normalizedLanguageId);
-    const initPromise: Promise<void> = (async () => {
-        const grammar = await loadGrammarInstance(definition);
-        const currentEntry = tokenizerCache.get(normalizedLanguageId);
-        const currentDefinition = getLanguageTextMateGrammarDefinition(normalizedLanguageId);
-        if (currentEntry?.requestId !== requestId) {
-            return;
-        }
-        if (
-            currentDefinition?.grammarUrl !== definition.grammarUrl ||
-            currentDefinition?.scopeName !== definition.scopeName
-        ) {
-            tokenizerCache.delete(normalizedLanguageId);
-            return;
-        }
-        if (!grammar) {
-            console.warn(
-                `[TextMate] Failed to load grammar '${definition.scopeName}' for '${normalizedLanguageId}'`,
-            );
-            return;
-        }
-
-        registerTextMateTokensProvider(monaco, normalizedLanguageId, definition.scopeName, grammar);
-    })().catch((error) => {
-        const currentEntry = tokenizerCache.get(normalizedLanguageId);
-        if (currentEntry?.requestId === requestId) {
-            tokenizerCache.delete(normalizedLanguageId);
-        }
-        throw error;
-    });
-
-    tokenizerCache.set(normalizedLanguageId, {
-        grammarUrl: definition.grammarUrl,
-        scopeName: definition.scopeName,
-        requestId,
-        promise: initPromise,
-    });
-
-    return initPromise;
+    const entry: TokenizerCacheEntry = {
+        ...definition,
+        promise: loadGrammarInstance(definition)
+            .then(({ grammar, initial }) => {
+                const current = getLanguageTextMateGrammarDefinition(normalizedLanguageId);
+                invalidateStaleTokenizer(normalizedLanguageId, current);
+                // Entry identity also distinguishes an asset removed and re-added at the same URL.
+                if (tokenizerCache.get(normalizedLanguageId) !== entry) {
+                    grammar.dispose();
+                    return;
+                }
+                try {
+                    const provider = registerTextMateTokensProvider(
+                        monaco,
+                        normalizedLanguageId,
+                        definition.scopeName,
+                        grammar,
+                        initial,
+                    );
+                    entry.registration = { provider, grammar };
+                } catch (error) {
+                    grammar.dispose();
+                    throw error;
+                }
+            })
+            .catch((error) => {
+                // Highlighting is optional. Let the editor start and retry on the next request.
+                if (tokenizerCache.get(normalizedLanguageId) === entry) {
+                    tokenizerCache.delete(normalizedLanguageId);
+                    console.warn(`[TextMate] Failed to initialize '${normalizedLanguageId}'`, error);
+                }
+            }),
+    };
+    tokenizerCache.set(normalizedLanguageId, entry);
+    return entry.promise;
 }
 
 export function getTextMateThemeRules(

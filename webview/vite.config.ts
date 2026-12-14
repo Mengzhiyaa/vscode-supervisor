@@ -68,8 +68,7 @@ export default defineConfig(({ mode }) => ({
             'monaco-editor/editor',
             'monaco-editor/languages/definitions/r/register',
             'monaco-editor/languages/definitions/python/register',
-            'vscode-textmate',
-            'vscode-oniguruma',
+            'vscode-textmate/wasm',
         ],
     },
     // Ensure .wasm files are treated as assets
