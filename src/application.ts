@@ -1503,17 +1503,21 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
                         );
                         return;
                     }
-                    const explorer =
-                        await this._positronDataExplorerService.openWithDuckDB(selected);
-                    options = {
-                        hasHeaderRow: explorer.fileHasHeaderRow,
-                        sheetName: explorer.fileSelectedSheet,
-                        ...options,
-                    };
-                    if (!currentView && explorer.backendState) {
-                        currentView = await buildDataImportView(explorer.backendState, (indexes) =>
-                            explorer.getSchema(indexes),
-                        ).catch(() => undefined);
+                    // A language importer may support files the table preview cannot read.
+                    if (/\.(?:(?:csv|tsv|parquet|parq)(?:\.gz)?|xlsx)$/i.test(selected.path)) {
+                        const explorer =
+                            await this._positronDataExplorerService.openWithDuckDB(selected);
+                        options = {
+                            hasHeaderRow: explorer.fileHasHeaderRow,
+                            sheetName: explorer.fileSelectedSheet,
+                            ...options,
+                        };
+                        if (!currentView && explorer.backendState) {
+                            currentView = await buildDataImportView(
+                                explorer.backendState,
+                                (indexes) => explorer.getSchema(indexes),
+                            ).catch(() => undefined);
+                        }
                     }
                     const filename = selected.path.split('/').at(-1) ?? 'data';
                     const importers = await this.getDataImporters(

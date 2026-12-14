@@ -915,7 +915,7 @@
       "explorer/context": [
         {
           "command": "supervisor.dataExplorer.import",
-          "when": "resourceExtname =~ /^\\.(csv|tsv|parquet|parq|xlsx)$/ || resourceFilename =~ /\\.(csv|tsv)\\.gz$/",
+          "when": "resourceExtname =~ /^\\.(csv|tsv|parquet|parq|xlsx|json|sas7bdat|xpt)$/i || resourceFilename =~ /\\.(csv|tsv)\\.gz$/",
           "group": "navigation@101"
         },
         {
