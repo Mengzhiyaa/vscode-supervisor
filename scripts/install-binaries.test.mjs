@@ -3,11 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {
-    canExecuteTargetPlatform,
-    extractWindowsZip,
-    normalizePlatform,
-} from './install-binaries.mjs';
+import JSZip from 'jszip';
+import { extractZipBinary } from './extract-zip-binary.cjs';
+import { canExecuteTargetPlatform, normalizePlatform } from './install-binaries.mjs';
 
 test('normalizes workflow and Node platform aliases', () => {
     assert.equal(normalizePlatform('macos-aarch64'), 'darwin-arm64');
@@ -23,48 +21,37 @@ test('runs the version probe only for executable host targets', () => {
     assert.equal(canExecuteTargetPlatform('darwin-universal', 'darwin-x64'), true);
 });
 
-test('omits the inherited module path only from the Windows PowerShell child', (t) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vscode-supervisor-extraction-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    t.mock.method(console, 'log', () => {});
+test('extracts only the requested executable from a nested ZIP entry', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "supervisor's binary-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const archive = path.join(dir, 'kallichore.zip');
+    const staged = path.join(dir, '.install-kcserver.exe');
+    const bytes = Buffer.from([0x4d, 0x5a, 0x00, 0xff]);
+    const zip = new JSZip();
+    zip.file('LICENSE', 'license');
+    zip.file('bin/kcserver.exe', bytes);
+    fs.writeFileSync(
+        archive,
+        await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }),
+    );
 
-    const modulePathName = 'PsModulePath';
-    const previousModulePath = process.env[modulePathName];
-    const inheritedModulePath = 'C:\\Program Files\\PowerShell\\7\\Modules';
-    process.env[modulePathName] = inheritedModulePath;
-    t.after(() => {
-        if (previousModulePath === undefined) {
-            delete process.env[modulePathName];
-        } else {
-            process.env[modulePathName] = previousModulePath;
-        }
-    });
-
-    extractWindowsZip('kallichore.zip', directory, (_command, _args, { env }) => {
-        assert.equal(Object.keys(env).some((name) => name.toUpperCase() === 'PSMODULEPATH'), false);
-    });
-    assert.equal(process.env[modulePathName], inheritedModulePath);
+    await extractZipBinary(archive, 'kcserver.exe', staged);
+    assert.deepEqual(fs.readFileSync(staged), bytes);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['.install-kcserver.exe', 'kallichore.zip']);
 });
 
-test('streams Windows extraction diagnostics and lists partial output on failure', (t) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vscode-supervisor-extraction-'));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    const log = t.mock.method(console, 'log', () => {});
-    const extractionError = new Error('PowerShell exited with code 1');
+test('rejects a ZIP missing the requested executable before writing a staged file', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supervisor-zip-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const archive = path.join(dir, 'kallichore.zip');
+    const staged = path.join(dir, '.install-kcserver');
+    const zip = new JSZip();
+    zip.file('kcserver.exe', 'wrong target');
+    fs.writeFileSync(archive, await zip.generateAsync({ type: 'nodebuffer' }));
 
-    assert.throws(() => {
-        extractWindowsZip("C:\\cache\\release's.zip", directory, (command, args, options) => {
-            assert.equal(command, 'powershell.exe');
-            assert.match(args.at(-1), /-LiteralPath 'C:\\cache\\release''s\.zip'/);
-            assert.match(args.at(-1), /-Verbose -ErrorAction Stop/);
-            assert.deepEqual(options.stdio, ['ignore', 'inherit', 'inherit']);
-            fs.mkdirSync(path.join(directory, 'nested'));
-            fs.writeFileSync(path.join(directory, 'nested', 'LICENSE.txt'), 'license');
-            throw extractionError;
-        });
-    }, (error) => error === extractionError);
-
-    assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args), [
-        [`Extracted entries in ${directory}\n  nested\n  ${path.join('nested', 'LICENSE.txt')}`],
-    ]);
+    await assert.rejects(
+        extractZipBinary(archive, 'kcserver', staged),
+        /kcserver in kallichore.zip/,
+    );
+    assert.equal(fs.existsSync(staged), false);
 });

@@ -5,7 +5,9 @@ import https from 'https';
 import os from 'os';
 import path from 'path';
 import process from 'process';
-import { execFileSync, execSync } from 'child_process';
+import { execFileSync } from 'child_process';
+import { pipeline } from 'stream/promises';
+import { extractZipBinary } from './extract-zip-binary.cjs';
 import { fileURLToPath } from 'url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -134,8 +136,6 @@ function archiveName(version, basePlatform) {
 
 function download(url, destination) {
     return new Promise((resolve, reject) => {
-        const output = fs.createWriteStream(destination);
-
         const request = (currentUrl, redirectCount) => {
             if (redirectCount > 5) {
                 reject(new Error(`Too many redirects for ${url}`));
@@ -156,74 +156,12 @@ function download(url, destination) {
                     return;
                 }
 
-                response.pipe(output);
-                output.on('finish', () => {
-                    output.close();
-                    resolve();
-                });
+                pipeline(response, fs.createWriteStream(destination)).then(resolve, reject);
             }).on('error', reject);
         };
 
         request(url, 0);
     });
-}
-
-function extractWindowsZip(zipPath, destination, runPowerShell = execFileSync) {
-    const archive = zipPath.replaceAll("'", "''");
-    const directory = destination.replaceAll("'", "''");
-    // Let Windows PowerShell build its own module path when Node was launched by pwsh.
-    const env = Object.fromEntries(
-        Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PSMODULEPATH'),
-    );
-    try {
-        runPowerShell(
-            'powershell.exe',
-            [
-                '-NoProfile',
-                '-NonInteractive',
-                '-Command',
-                `Expand-Archive -LiteralPath '${archive}' -DestinationPath '${directory}' ` +
-                    '-Force -Verbose -ErrorAction Stop',
-            ],
-            { env, stdio: ['ignore', 'inherit', 'inherit'] },
-        );
-    } finally {
-        try {
-            const entries = fs.readdirSync(destination, { recursive: true }).sort();
-            console.log(`Extracted entries in ${destination}\n  ${entries.join('\n  ') || '(empty)'}`);
-        } catch (error) {
-            console.error(`Could not list extracted entries in ${destination}`, error);
-        }
-    }
-}
-
-function extractZip(zipPath, destination) {
-    fs.mkdirSync(destination, { recursive: true });
-    if (process.platform === 'win32') {
-        extractWindowsZip(zipPath, destination);
-        return;
-    }
-
-    execSync(`unzip -o -q "${zipPath}" -d "${destination}"`, { stdio: 'pipe' });
-}
-
-function findFile(rootDir, filename) {
-    const entries = fs.readdirSync(rootDir, { withFileTypes: true });
-    for (const entry of entries) {
-        const entryPath = path.join(rootDir, entry.name);
-        if (entry.isFile() && entry.name === filename) {
-            return entryPath;
-        }
-
-        if (entry.isDirectory()) {
-            const nested = findFile(entryPath, filename);
-            if (nested) {
-                return nested;
-            }
-        }
-    }
-
-    return undefined;
 }
 
 async function installKallichore(platform) {
@@ -236,18 +174,11 @@ async function installKallichore(platform) {
 
     try {
         const archivePath = path.join(tempDir, archiveFile);
-        const extractDir = path.join(tempDir, 'extract');
 
         console.log(`Installing kallichore ${version} for ${platform}`);
         console.log(`Downloading ${downloadUrl}`);
         await download(downloadUrl, archivePath);
         verifyChecksum(archivePath, checksum);
-        extractZip(archivePath, extractDir);
-
-        const extractedBinary = findFile(extractDir, executableName);
-        if (!extractedBinary) {
-            throw new Error(`Could not find ${executableName} in extracted archive`);
-        }
 
         fs.mkdirSync(installDir, { recursive: true });
         const destination = path.join(installDir, executableName);
@@ -257,7 +188,7 @@ async function installKallichore(platform) {
         );
         let reportedVersion = version;
         try {
-            fs.copyFileSync(extractedBinary, staged);
+            await extractZipBinary(archivePath, executableName, staged);
             if (process.platform !== 'win32') {
                 fs.chmodSync(staged, 0o755);
             }
@@ -325,7 +256,6 @@ export {
     canExecuteTargetPlatform,
     detectHostPlatform,
     detectPlatform,
-    extractWindowsZip,
     normalizeArch,
     normalizeOs,
     normalizePlatform,
