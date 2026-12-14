@@ -13,8 +13,10 @@ import * as path from 'path';
 import * as https from 'https';
 import * as http from 'http';
 import { execFileSync } from 'child_process';
+import { pipeline } from 'stream/promises';
+import { extractZipBinary } from '../scripts/extract-zip-binary.cjs';
 import * as vscode from 'vscode';
-import { type BinaryArchiveType, type BinaryDefinition, type IBinaryProvider } from './api';
+import { type BinaryDefinition, type IBinaryProvider } from './api';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -143,7 +145,7 @@ function download(
     onProgress?: (bytes: number) => void,
 ): Promise<void> {
     return new Promise((resolve, reject) => {
-        const file = fs.createWriteStream(destPath);
+        let file: fs.WriteStream | undefined;
         let settled = false;
         let currentUrl = url;
         let activeRequest: http.ClientRequest | undefined;
@@ -164,7 +166,7 @@ function download(
             settled = true;
             clearTimeout(timeoutHandle);
             activeRequest?.destroy();
-            file.destroy();
+            file?.destroy();
             fs.unlink(destPath, () => {
                 reject(err);
             });
@@ -173,15 +175,6 @@ function download(
         const timeoutHandle = setTimeout(() => {
             fail(new DownloadTimeoutError(currentUrl, timeoutMs));
         }, timeoutMs);
-
-        file.on('finish', () => {
-            file.close();
-            finish();
-        });
-
-        file.on('error', (err) => {
-            fail(err);
-        });
 
         const request = (nextUrl: string, redirectCount: number) => {
             if (settled) {
@@ -220,11 +213,8 @@ function download(
                     onProgress?.(downloaded);
                 });
 
-                response.on('error', (err) => {
-                    fail(err instanceof Error ? err : new Error(getErrorMessage(err)));
-                });
-
-                response.pipe(file);
+                file = fs.createWriteStream(destPath);
+                pipeline(response, file).then(finish, fail);
             });
 
             activeRequest = requestRef;
@@ -235,45 +225,6 @@ function download(
 
         request(url, 0);
     });
-}
-
-// ---------------------------------------------------------------------------
-// Extract archive
-// ---------------------------------------------------------------------------
-
-function extractArchive(
-    archivePath: string,
-    archiveType: BinaryArchiveType,
-    destDir: string,
-): void {
-    fs.mkdirSync(destDir, { recursive: true });
-
-    switch (archiveType) {
-        case 'zip':
-            if (isWindows) {
-                execFileSync(
-                    'powershell',
-                    [
-                        '-NoProfile',
-                        '-Command',
-                        'Expand-Archive',
-                        '-LiteralPath',
-                        archivePath,
-                        '-DestinationPath',
-                        destDir,
-                        '-Force',
-                    ],
-                    { stdio: 'pipe' },
-                );
-                return;
-            }
-
-            execFileSync('unzip', ['-o', '-q', archivePath, '-d', destDir], { stdio: 'pipe' });
-            return;
-        case 'tar.gz':
-            execFileSync('tar', ['-xzf', archivePath, '-C', destDir], { stdio: 'pipe' });
-            return;
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -367,16 +318,7 @@ async function installBinary(
             });
         });
 
-        // Extract
         progress.report({ message: `Extracting ${name}...` });
-        const extractDir = path.join(tmpDir, 'extracted');
-        extractArchive(archivePath, def.archiveType ?? 'zip', extractDir);
-
-        // Find binary
-        const binaryPath = findBinary(extractDir, def.binaryName);
-        if (!binaryPath) {
-            throw new Error(`Could not find ${def.binaryName} in downloaded archive for ${name}`);
-        }
 
         // Stage and verify the new executable before replacing the active one.
         // The staged filename keeps the .exe suffix on Windows.
@@ -385,7 +327,18 @@ async function installBinary(
             `.install-${process.pid}-${Date.now()}-${def.binaryName}`,
         );
         try {
-            fs.copyFileSync(binaryPath, stagedPath);
+            if (def.archiveType === 'tar.gz') {
+                const extractDir = path.join(tmpDir, 'extracted');
+                fs.mkdirSync(extractDir);
+                execFileSync('tar', ['-xzf', archivePath, '-C', extractDir], { stdio: 'pipe' });
+                const binaryPath = findBinary(extractDir, def.binaryName);
+                if (!binaryPath) {
+                    throw new Error(`Could not find ${def.binaryName} in ${archiveFile}`);
+                }
+                fs.copyFileSync(binaryPath, stagedPath);
+            } else {
+                await extractZipBinary(archivePath, def.binaryName, stagedPath);
+            }
             if (!isWindows) {
                 fs.chmodSync(stagedPath, 0o755);
             }

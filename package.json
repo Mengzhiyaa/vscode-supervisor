@@ -1511,6 +1511,7 @@
     "@duckdb/duckdb-wasm": "^1.33.1-dev57.0",
     "apache-arrow": "^21.1.0",
     "axios": "^1.13.6",
+    "jszip": "^3.10.1",
     "p-queue": "^6.6.2",
     "tail": "^2.2.6",
     "vscode-jsonrpc": "^9.0.1",
