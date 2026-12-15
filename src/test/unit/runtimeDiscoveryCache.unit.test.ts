@@ -232,6 +232,73 @@ suite('[Unit] Runtime discovery cache', () => {
         await fs.rm(directory, { recursive: true, force: true });
     });
 
+    test('keeps long-lived runtimes and rescans a partially expired inventory', async () => {
+        const state = new MemoryMemento();
+        const paths = [process.execPath, __filename];
+        const metadata = paths.map(
+            (runtimePath) =>
+                ({
+                    runtimeId: runtimePath,
+                    runtimePath,
+                    languageId: 'r',
+                    cacheable: true,
+                }) as LanguageRuntimeMetadata,
+        );
+        const cache = new RuntimeDiscoveryCache(state, logChannel());
+        await cache.replaceBucket('test.extension', 'r', metadata);
+
+        const saved = state.get<{
+            buckets: Record<string, { entries: { firstSeen: number; lastValidated: number }[] }>;
+        }>(RUNTIME_DISCOVERY_CACHE_STORAGE_KEY)!;
+        const entries = saved.buckets['test.extension::r'].entries;
+        const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
+        entries[0].firstSeen = old;
+        const restored = new RuntimeDiscoveryCache(state, logChannel());
+        assert.strictEqual(restored.getBucket('test.extension', 'r')?.entries.length, 2);
+
+        entries[0].lastValidated = old;
+        let scans = 0;
+        const manager = new RuntimeManager(
+            { globalState: state } as unknown as vscode.ExtensionContext,
+            { registerDiscoveredRuntime: () => undefined } as any,
+            logChannel(),
+        );
+        manager.registerRuntimeProvider<LanguageRuntimeMetadata>({
+            extensionId: 'test.extension',
+            languageId: 'r',
+            languageName: 'R',
+            discoverInstallations: async function* () {
+                scans++;
+                yield* metadata;
+            },
+            getRuntimePath: (runtime) => runtime.runtimePath,
+            createRuntimeMetadata: (_context, runtime) => runtime,
+            restoreInstallationFromMetadata: (runtime) => runtime,
+            resolveInitialInstallation: async () => undefined,
+            promptForInstallation: async () => undefined,
+            formatRuntimeName: (runtime) => runtime.runtimePath,
+            getRuntimeSource: () => 'test',
+            createKernelSpec: async () => {
+                throw new Error('Discovery must not start a kernel');
+            },
+        });
+
+        try {
+            await manager.discoverLanguageRuntime('r');
+            assert.strictEqual(scans, 1);
+            assert.deepStrictEqual(
+                manager.runtimes.map((runtime) => runtime.runtimePath),
+                paths,
+            );
+            const refreshed = new RuntimeDiscoveryCache(state, logChannel());
+            assert.strictEqual(refreshed.getBucket('test.extension', 'r')?.entries.length, 2);
+            await manager.discoverLanguageRuntime('r');
+            assert.strictEqual(scans, 1);
+        } finally {
+            manager.dispose();
+        }
+    });
+
     test('restores an unchanged executable without rescanning the provider', async () => {
         const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'supervisor-discovery-'));
         const runtimePath = path.join(directory, 'runtime');
