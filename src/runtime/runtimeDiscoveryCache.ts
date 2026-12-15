@@ -95,10 +95,15 @@ export class RuntimeDiscoveryCache {
             return undefined;
         }
         const cutoff = Date.now() - RUNTIME_DISCOVERY_CACHE_MAX_AGE_MS;
+        // A partial inventory would be treated as a successful warm restore.
+        // Rediscover the provider if any entry has gone stale.
+        if (!bucket.entries.every((entry) => entry.lastValidated >= cutoff)) {
+            return undefined;
+        }
         return {
             extensionId,
             languageId,
-            entries: bucket.entries.filter((entry) => entry.firstSeen >= cutoff),
+            entries: [...bucket.entries],
             lastFullDiscovery: bucket.lastFullDiscovery,
             discoveryRootSignature: bucket.discoveryRootSignature,
         };
