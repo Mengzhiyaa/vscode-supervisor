@@ -225,7 +225,11 @@ export class RuntimeManager implements vscode.Disposable, IRuntimeManager {
     }
 
     getBestInstallation<TInstallation = unknown>(languageId: string): TInstallation | undefined {
-        return this.getInstallations<TInstallation>(languageId)[0];
+        const installations = this.getInstallations<TInstallation>(languageId);
+        const provider = this.getRuntimeProvider<TInstallation>(languageId);
+        return provider?.recommendInstallation
+            ? provider.recommendInstallation(installations)
+            : installations[0];
     }
 
     async startDiscovery(): Promise<void> {

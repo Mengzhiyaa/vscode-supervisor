@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import type { LanguageRuntimePackage, PackageSpec } from '../../api';
+import type { LanguageRuntimePackage, PackageSearchOptions, PackageSpec } from '../../api';
 
 export interface ConsoleError {
     readonly sessionId: string;
@@ -70,6 +70,7 @@ interface ConsolePackageInstance {
     searchPackages(
         query: string,
         token?: vscode.CancellationToken,
+        options?: PackageSearchOptions,
     ): Promise<LanguageRuntimePackage[]>;
     installPackages(packages: PackageSpec[], token?: vscode.CancellationToken): Promise<void>;
 }
@@ -124,7 +125,7 @@ export class MissingPackageErrorProvider implements ConsoleErrorSuggestionProvid
             return [];
         }
 
-        const candidates = await instance.searchPackages(referencedName, token);
+        const candidates = await instance.searchPackages(referencedName, token, { exact: true });
         const installablePackage = candidates.find(
             (pkg) =>
                 pkg.name.toLocaleLowerCase() === normalizedName ||

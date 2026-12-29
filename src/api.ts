@@ -356,6 +356,10 @@ export interface ILanguageRuntimeProvider<TInstallation = unknown> {
     resolveInitialInstallation(
         logChannel: vscode.LogOutputChannel,
     ): Promise<TInstallation | undefined>;
+    /** Choose a fallback from the current inventory, including additions and removals since discovery.
+     * Must be synchronous and free of I/O. Return undefined when no installation is suitable.
+     */
+    recommendInstallation?(installations: readonly TInstallation[]): TInstallation | undefined;
     promptForInstallation(
         logChannel: vscode.LogOutputChannel,
         options?: ILanguageInstallationPickerOptions,
@@ -795,6 +799,11 @@ export interface PackageSpec {
     version?: string;
 }
 
+export interface PackageSearchOptions {
+    /** Look up one package name for a background availability check, e.g. after a Console error. */
+    readonly exact?: boolean;
+}
+
 export interface ILanguageRuntimePackageManager {
     dispose?(): void;
     packageRepositoryUrl?(token?: vscode.CancellationToken): Promise<string | undefined>;
@@ -814,6 +823,7 @@ export interface ILanguageRuntimePackageManager {
     searchPackages(
         query: string,
         token?: vscode.CancellationToken,
+        options?: PackageSearchOptions,
     ): Promise<LanguageRuntimePackage[]>;
     searchPackageVersions(name: string, token?: vscode.CancellationToken): Promise<string[]>;
     getPackageMetadata?(
@@ -861,6 +871,7 @@ export interface IPositronPackagesInstance {
     searchPackages(
         query: string,
         token?: vscode.CancellationToken,
+        options?: PackageSearchOptions,
     ): Promise<LanguageRuntimePackage[]>;
     searchPackageVersions(name: string, token?: vscode.CancellationToken): Promise<string[]>;
 }
@@ -901,6 +912,7 @@ export interface IPositronPackagesService extends vscode.Disposable {
     searchPackages(
         query: string,
         token?: vscode.CancellationToken,
+        options?: PackageSearchOptions,
     ): Promise<LanguageRuntimePackage[]>;
     searchPackageVersions(name: string, token?: vscode.CancellationToken): Promise<string[]>;
 }

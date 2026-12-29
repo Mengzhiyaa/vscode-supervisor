@@ -7,6 +7,7 @@ import {
     type IPositronPackagesService,
     type LanguageRuntimePackage,
     LanguageRuntimeSessionMode,
+    type PackageSearchOptions,
     type PackageSpec,
     type PackagesItemSize,
     type PackagesSnapshot,
@@ -299,8 +300,9 @@ export class PositronPackagesService implements IPositronPackagesService {
     async searchPackages(
         query: string,
         token?: vscode.CancellationToken,
+        options?: PackageSearchOptions,
     ): Promise<LanguageRuntimePackage[]> {
-        return this._getActiveInstanceOrThrow().searchPackages(query, token);
+        return this._getActiveInstanceOrThrow().searchPackages(query, token, options);
     }
 
     async searchPackageVersions(name: string, token?: vscode.CancellationToken): Promise<string[]> {

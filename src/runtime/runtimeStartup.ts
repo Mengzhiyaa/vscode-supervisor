@@ -346,7 +346,28 @@ export class RuntimeStartupService implements vscode.Disposable {
             ) ??
             registered(this.getAffiliatedRuntimeMetadata(languageId)) ??
             registered(this._mostRecentlyStartedRuntimesByLanguageId.get(languageId)) ??
-            this._runtimeManager.runtimes.find((runtime) => runtime.languageId === languageId)
+            this._recommendedRuntime(languageId)
+        );
+    }
+
+    private _recommendedRuntime(
+        languageId: string,
+        implicitOnly = false,
+    ): LanguageRuntimeMetadata | undefined {
+        const provider = this._runtimeManager.getRuntimeProvider(languageId);
+        let recommendedPath: string | undefined;
+        if (provider?.recommendInstallation) {
+            const installation = this._runtimeManager.getBestInstallation(languageId);
+            if (installation === undefined) {
+                return undefined;
+            }
+            recommendedPath = provider.getRuntimePath(installation);
+        }
+        return this._runtimeManager.runtimes.find(
+            (runtime) =>
+                runtime.languageId === languageId &&
+                (recommendedPath === undefined || runtime.runtimePath === recommendedPath) &&
+                (!implicitOnly || runtime.startupBehavior === LanguageRuntimeStartupBehavior.Implicit),
         );
     }
 
@@ -1566,15 +1587,19 @@ export class RuntimeStartupService implements vscode.Disposable {
                 }
 
                 if (startupBehavior === LanguageStartupBehavior.Always) {
+                    const recommended = this._recommendedRuntime(languageId);
+                    if (!recommended) {
+                        continue;
+                    }
                     try {
                         await this._autoStartRuntime(
-                            runtimes[0],
+                            recommended,
                             `The configuration specifies that a runtime should always start for '${languageId}'.`,
                             true,
                         );
                     } catch (error) {
                         this._outputChannel.warn(
-                            `[RuntimeStartup] Failed to auto-start runtime ${runtimes[0].runtimeName}: ${getErrorMessage(error)}`,
+                            `[RuntimeStartup] Failed to auto-start runtime ${recommended.runtimeName}: ${getErrorMessage(error)}`,
                         );
                     }
                     return;
@@ -1754,11 +1779,7 @@ export class RuntimeStartupService implements vscode.Disposable {
             return;
         }
 
-        const runtime = this._runtimeManager.runtimes.find(
-            (metadata) =>
-                metadata.languageId === languageId &&
-                metadata.startupBehavior === LanguageRuntimeStartupBehavior.Implicit,
-        );
+        const runtime = this._recommendedRuntime(languageId, true);
         if (!runtime) {
             return;
         }
@@ -1792,11 +1813,7 @@ export class RuntimeStartupService implements vscode.Disposable {
                 continue;
             }
 
-            const runtime = this._runtimeManager.runtimes.find(
-                (metadata) =>
-                    metadata.languageId === languageId &&
-                    metadata.startupBehavior === LanguageRuntimeStartupBehavior.Implicit,
-            );
+            const runtime = this._recommendedRuntime(languageId, true);
             if (!runtime) {
                 continue;
             }

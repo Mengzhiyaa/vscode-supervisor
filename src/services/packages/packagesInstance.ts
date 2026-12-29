@@ -6,6 +6,7 @@ import {
     type ILanguageRuntimeSession,
     type IPositronPackagesInstance,
     type LanguageRuntimePackage,
+    type PackageSearchOptions,
     type PackageSpec,
     RuntimeState,
     LanguageRuntimeSessionMode,
@@ -239,10 +240,18 @@ export class PositronPackagesInstance implements IPositronPackagesInstance, vsco
     async searchPackages(
         query: string,
         token?: vscode.CancellationToken,
+        options?: PackageSearchOptions,
     ): Promise<LanguageRuntimePackage[]> {
         throwIfCancellationRequested(token);
-        const packages = await this._packageManager.searchPackages(query, token);
+        const packages = await this._packageManager.searchPackages(query, token, options);
         throwIfCancellationRequested(token);
+        if (options?.exact) {
+            // Older language extensions may return the full text search results.
+            const name = query.toLowerCase();
+            return packages.filter(
+                (pkg) => pkg.name.toLowerCase() === name || pkg.displayName?.toLowerCase() === name,
+            );
+        }
         return packages;
     }
 
