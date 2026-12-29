@@ -3,6 +3,7 @@
   Port from Positron's dataGridWaffle.tsx (Svelte 5 runes mode)
 -->
 <script lang="ts">
+    import { shiftWheelToHorizontal } from '$lib/wheel';
     import { getPositronDataGridContext } from '../positronDataGridContext';
     import {
         ExtendColumnSelectionBy,
@@ -512,6 +513,7 @@
     }
 
     async function handleWheel(event: WheelEvent) {
+        if (event.ctrlKey) return;
         lastWheelEvent = event.timeStamp;
 
         let deltaX = event.deltaX;
@@ -527,6 +529,11 @@
             } else if (absDeltaY > absDeltaX * bias) {
                 deltaX = 0;
             }
+        }
+
+        if (shiftWheelToHorizontal(event)) {
+            deltaX = deltaY;
+            deltaY = 0;
         }
 
         if (event.altKey) {
@@ -621,8 +628,7 @@
     {/if}
 
     <div
-        class="data-grid-rows-container"
-        class:use-editor-font={instance.useEditorFont}
+        class={['data-grid-rows-container', { 'use-editor-font': instance.useEditorFont }]}
         style:width="{Math.max(0, width - rowHeadersWidth)}px"
         style:height="{height - instance.columnHeadersHeight}px"
     >

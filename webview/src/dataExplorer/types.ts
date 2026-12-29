@@ -26,6 +26,7 @@ export interface DataExplorerState {
     schema: SchemaColumn[];
     isLoading: boolean;
     error: DataExplorerErrorState | null;
+    supportsRefresh?: boolean;
     supportsFileOptions?: boolean;
     supportsOpenAsSpreadsheet?: boolean;
     fileHasHeaderRow?: boolean;

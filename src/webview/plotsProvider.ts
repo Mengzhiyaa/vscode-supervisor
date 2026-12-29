@@ -1,9 +1,14 @@
 import { getErrorMessage } from '../shared/errors';
 import * as vscode from 'vscode';
 import { renderPlotForExport } from '../runtime/plotExportSize';
-import { savePlotImage, offerPlotImageExport } from '../runtime/plotImageExport';
+import { offerPlotImageExport } from '../runtime/plotImageExport';
 import { RuntimeState, RuntimeOnlineState } from '../internal/runtimeTypes';
-import { CancellationTokenSource, createMessageConnection, MessageConnection, ResponseError } from 'vscode-jsonrpc';
+import {
+    CancellationTokenSource,
+    createMessageConnection,
+    MessageConnection,
+    ResponseError,
+} from 'vscode-jsonrpc';
 import { PLOT_TOO_SMALL } from '../shared/plots';
 import { BaseWebviewProvider } from './baseProvider';
 import * as PlotsProtocol from '../rpc/webview/plots';
@@ -206,9 +211,15 @@ export class PlotsViewProvider extends BaseWebviewProvider {
                 const connection = this._connection;
                 const rendered = client?.lastRender;
                 // Never queue a render on the busy kernel waiting for this reply.
-                if (!client || client.metadata.session_id !== sessionId ||
-                    !rendered || rendered.size?.width !== width || rendered.size.height !== height ||
-                    !connection || !this._isConnectionReady(connection)) {
+                if (
+                    !client ||
+                    client.metadata.session_id !== sessionId ||
+                    !rendered ||
+                    rendered.size?.width !== width ||
+                    rendered.size.height !== height ||
+                    !connection ||
+                    !this._isConnectionReady(connection)
+                ) {
                     return;
                 }
                 sent = true;
@@ -232,23 +243,34 @@ export class PlotsViewProvider extends BaseWebviewProvider {
                 const view = this.view;
                 if (view) {
                     listeners.push(view.onDidDispose(cancel));
-                    listeners.push(view.onDidChangeVisibility(() => {
-                        if (!view.visible) cancel();
-                    }));
+                    listeners.push(
+                        view.onDidChangeVisibility(() => {
+                            if (!view.visible) cancel();
+                        }),
+                    );
                 }
                 if (this._locator !== locator) return;
-                void connection.sendRequest(
-                    PlotsProtocol.LocatePointRequest.type,
-                    { ...request, imageUri: rendered.uri },
-                    source.token,
-                ).then((point) => {
-                    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
-                        point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) {
-                        cancel();
-                        return;
-                    }
-                    finish({ x: point.x, y: point.y });
-                }, cancel);
+                void connection
+                    .sendRequest(
+                        PlotsProtocol.LocatePointRequest.type,
+                        { ...request, imageUri: rendered.uri },
+                        source.token,
+                    )
+                    .then((point) => {
+                        if (
+                            !point ||
+                            !Number.isFinite(point.x) ||
+                            !Number.isFinite(point.y) ||
+                            point.x < 0 ||
+                            point.x > 1 ||
+                            point.y < 0 ||
+                            point.y > 1
+                        ) {
+                            cancel();
+                            return;
+                        }
+                        finish({ x: point.x, y: point.y });
+                    }, cancel);
             };
             const locator = { tryShow, cancel };
             this._locator = locator;
@@ -259,14 +281,26 @@ export class PlotsViewProvider extends BaseWebviewProvider {
                 }),
                 session.onDidEndSession(cancel),
                 session.onDidChangeRuntimeState((state) => {
-                    if ((state === RuntimeState.Idle && !executionId) ||
-                        [RuntimeState.Ready, RuntimeState.Starting, RuntimeState.Restarting,
-                            RuntimeState.Exiting, RuntimeState.Exited, RuntimeState.Uninitialized].includes(state)) {
+                    if (
+                        (state === RuntimeState.Idle && !executionId) ||
+                        [
+                            RuntimeState.Ready,
+                            RuntimeState.Starting,
+                            RuntimeState.Restarting,
+                            RuntimeState.Exiting,
+                            RuntimeState.Exited,
+                            RuntimeState.Uninitialized,
+                        ].includes(state)
+                    ) {
                         cancel();
                     }
                 }),
                 session.onDidReceiveRuntimeMessageState((message) => {
-                    if (executionId && message.parent_id === executionId && message.state === RuntimeOnlineState.Idle) {
+                    if (
+                        executionId &&
+                        message.parent_id === executionId &&
+                        message.state === RuntimeOnlineState.Idle
+                    ) {
                         cancel();
                     }
                 }),
@@ -1760,12 +1794,16 @@ export class PlotsViewProvider extends BaseWebviewProvider {
             } catch (error) {
                 // Plain comm errors otherwise lose their code at the JSON-RPC boundary.
                 if (
-                    error && typeof error === 'object' &&
-                    'code' in error && error.code === PLOT_TOO_SMALL
+                    error &&
+                    typeof error === 'object' &&
+                    'code' in error &&
+                    error.code === PLOT_TOO_SMALL
                 ) {
                     throw new ResponseError(
                         PLOT_TOO_SMALL,
-                        vscode.l10n.t('The plot area is too small. Enlarge the pane or choose a larger plot size.'),
+                        vscode.l10n.t(
+                            'The plot area is too small. Enlarge the pane or choose a larger plot size.',
+                        ),
                     );
                 }
                 throw error;
@@ -1854,6 +1892,11 @@ export class PlotsViewProvider extends BaseWebviewProvider {
     }
 
     private _registerPlotExportHandlers(connection: MessageConnection): void {
+        this._plotsService.plotExport?.register(
+            connection,
+            (id) =>
+                this._auxPlotClients.get(connection)?.get(id)?.client ?? this._plotClients.get(id),
+        );
         // Handle save plot request
         connection.onRequest('plots/save', async (params: { plotId: string }) => {
             const plot = this._plots.get(params.plotId);
@@ -1885,12 +1928,19 @@ export class PlotsViewProvider extends BaseWebviewProvider {
         });
 
         connection.onRequest(PlotsProtocol.RenderPlotForCopyRequest.type, async ({ plotId }) => {
-            const plot = this._auxPlotClients.get(connection)?.get(plotId)?.client ??
+            const plot =
+                this._auxPlotClients.get(connection)?.get(plotId)?.client ??
                 this._plotClients.get(plotId);
             if (!plot) throw new Error(vscode.l10n.t('Plot not found'));
-            return (await renderPlotForExport(
-                plot, PlotRenderFormat.Png, vscode.l10n.t('Copy plot at custom size'),
-            )) ?? null;
+            return (
+                (
+                    await renderPlotForExport(
+                        plot,
+                        PlotRenderFormat.Png,
+                        vscode.l10n.t('Copy plot at custom size'),
+                    )
+                )?.uri ?? null
+            );
         });
 
         // Handle copy plot to clipboard request
@@ -1910,7 +1960,11 @@ export class PlotsViewProvider extends BaseWebviewProvider {
             // webview uses ClipboardItem when the host supports image MIME data;
             // otherwise report the unsupported capability honestly.
             const error = await offerPlotImageExport(() =>
-                savePlotImage(plot.data, `plot-${params.plotId}`, plot.suggestedFileName),
+                this._plotsService.plotExport.saveImage(
+                    plot.data,
+                    `plot-${params.plotId}`,
+                    plot.suggestedFileName,
+                ),
             );
             this.log(
                 `Cannot copy plot ${params.plotId}: ${getErrorMessage(error)}`,

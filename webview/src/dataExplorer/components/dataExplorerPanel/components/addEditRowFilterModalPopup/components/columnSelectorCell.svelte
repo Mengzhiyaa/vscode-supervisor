@@ -16,8 +16,7 @@
 </script>
 
 <button
-    class="column-selector-cell"
-    class:selected={isSelected}
+    class={['column-selector-cell', { selected: isSelected }]}
     onclick={onPressed}
     role="option"
     aria-selected={isSelected}

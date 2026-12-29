@@ -177,15 +177,28 @@ suite('[Unit] Plot image export routes', () => {
         vscode.window.showInputBox = originals.input;
     });
 
-    // Exercise the real handlers without creating visible Webviews or live comms.
-    async function saveVia(route: string, dynamic = false) {
-        const plot = StaticPlotClient.fromMessage(
+    function createExportService(
+        client: StaticPlotClient | PlotClientInstance,
+    ): PositronPlotsService {
+        const service = new PositronPlotsService();
+        // Share the test client across both routes without opening an editor or a live comm.
+        service['registerNewPlotClient'](client, false);
+        service['_editorPlotClients'].set(client.id, client);
+        return service;
+    }
+
+    function createStaticPlot(): StaticPlotClient {
+        return StaticPlotClient.fromMessage(
             'session',
             'plot',
             '2026-09-22T00:00:00Z',
             'image/svg+xml',
             svg,
         );
+    }
+
+    // Exercise the real handlers without creating visible Webviews or live comms.
+    async function saveVia(route: string, dynamic = false) {
         const renderRequests: DeferredRender[] = [];
         const subscribe = () => new vscode.Disposable(() => undefined);
         const proxy = {
@@ -227,20 +240,13 @@ suite('[Unit] Plot image export routes', () => {
                   undefined,
                   proxy,
               )
-            : plot;
+            : createStaticPlot();
         client.metadata.suggested_file_name = 'figure.png';
         const displayedRender =
             client instanceof PlotClientInstance ? client.lastRender : undefined;
         const displayPolicy =
             client instanceof PlotClientInstance ? client.sizingPolicy : undefined;
-        const service: PositronPlotsService = Object.assign(
-            Object.create(PositronPlotsService.prototype),
-            {
-                _plots: [client],
-                _selectedPlotId: 'plot',
-                _editorPlotClients: new Map([['plot', client]]),
-            },
-        );
+        const service = createExportService(client);
         let panelResult: { success: boolean; error?: string } | undefined;
         try {
             if (route === 'service-view') {
@@ -307,10 +313,7 @@ suite('[Unit] Plot image export routes', () => {
             }
             return { renderRequests, panelResult };
         } finally {
-            if (client !== plot) {
-                client.dispose();
-            }
-            plot.dispose();
+            service.dispose();
         }
     }
 
@@ -387,30 +390,17 @@ suite('[Unit] Plot image export routes', () => {
     test('service clipboard fallback offers image export', async () => {
         vscode.window.showWarningMessage = (async (_message: string, action: string) =>
             action) as unknown as typeof vscode.window.showWarningMessage;
-        const plot = StaticPlotClient.fromMessage(
-            'session',
-            'plot',
-            '2026-09-22T00:00:00Z',
-            'image/svg+xml',
-            svg,
-        );
-        const service: PositronPlotsService = Object.assign(
-            Object.create(PositronPlotsService.prototype),
-            {
-                _plots: [plot],
-                _selectedPlotId: 'plot',
-                _editorPlotClients: new Map([['plot', plot]]),
-            },
-        );
+        const service = createExportService(createStaticPlot());
         try {
             await service.copyViewPlotToClipboard();
             await service.copyEditorPlotToClipboard('plot');
+            assert.deepStrictEqual(errors, []);
             assert.deepStrictEqual(
                 writes.map((write) => write.bytes),
                 [Buffer.from(svg), Buffer.from(svg)],
             );
         } finally {
-            plot.dispose();
+            service.dispose();
         }
     });
 });

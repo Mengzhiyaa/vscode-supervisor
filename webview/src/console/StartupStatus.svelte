@@ -52,8 +52,7 @@
     {#if startupPhase !== 'awaitingTrust'}
         <div class="progress" data-testid="startup-progress-bar">
             <div
-                class:infinite={progressPercent === undefined}
-                class="progress-bar"
+                class={['progress-bar', { infinite: progressPercent === undefined }]}
                 style:width={progressPercent === undefined ? undefined : `${progressPercent}%`}
             ></div>
         </div>

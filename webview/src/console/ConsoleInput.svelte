@@ -1291,54 +1291,8 @@
                 }),
             );
 
-            const editorDomNode = codeEditorWidget.getDomNode();
-            if (editorDomNode) {
-                const forwardConsumedWheelToConsole = (event: WheelEvent) => {
-                    if (!event.defaultPrevented) {
-                        return;
-                    }
-
-                    const consoleInstance = resolveConsoleInstance();
-                    if (!consoleInstance) {
-                        return;
-                    }
-
-                    consoleInstance.scrollBy(event.deltaX, event.deltaY);
-                };
-
-                const isWebHost = !/\bElectron\//i.test(navigator.userAgent);
-                const forwardWheelToConsoleOnWeb = (event: WheelEvent) => {
-                    if (!isWebHost || event.defaultPrevented) {
-                        return;
-                    }
-
-                    const consoleInstance = resolveConsoleInstance();
-                    if (!consoleInstance) {
-                        return;
-                    }
-
-                    consoleInstance.scrollBy(event.deltaX, event.deltaY);
-                };
-
-                editorDomNode.addEventListener('wheel', forwardConsumedWheelToConsole, true);
-                editorDomNode.addEventListener('wheel', forwardWheelToConsoleOnWeb, false);
-
-                disposables.push({
-                    dispose: () => {
-                        editorDomNode.removeEventListener(
-                            'wheel',
-                            forwardConsumedWheelToConsole,
-                            true,
-                        );
-                        editorDomNode.removeEventListener(
-                            'wheel',
-                            forwardWheelToConsoleOnWeb,
-                            false,
-                        );
-                    },
-                });
-            }
-
+            // Monaco grows with its contents. Leave wheel events to the console's
+            // native scroller, including line-mode wheels and touchpad gestures.
             // Ensure the focused editor activates its session
             disposables.push(
                 codeEditorWidget.onDidFocusEditorText(() => {
@@ -1557,58 +1511,91 @@
     });
 
     function triggerNextCommand() {
-        if (stateRef.current === 'ready' && activeRef.current && !hidden &&
+        if (
+            stateRef.current === 'ready' &&
+            activeRef.current &&
+            !hidden &&
             consoleSettings.inlineSuggestions?.suggestNextCommand &&
             consoleSettings.inlineSuggestions.mode !== 'off' &&
-            codeEditorWidget?.hasTextFocus() && codeEditorWidget.getModel()?.getValueLength() === 0) {
+            codeEditorWidget?.hasTextFocus() &&
+            codeEditorWidget.getModel()?.getValueLength() === 0
+        ) {
             codeEditorWidget.trigger('console', 'editor.action.inlineSuggest.trigger', {});
         }
     }
 
     function registerInlineSuggestions(editor: monaco.editor.IStandaloneCodeEditor) {
-        return monaco.languages.registerInlineCompletionsProvider({ scheme: 'inmemory' }, {
-            get debounceDelayMs() {
-                return consoleSettings.inlineSuggestions?.delay ?? 50;
-            },
-            async provideInlineCompletions(model, position, _context, token) {
-                const options = consoleSettings.inlineSuggestions;
-                const target = editorHost.getActiveSessionId();
-                if (!connection || !target || target !== sessionId || !options || options.mode === 'off' ||
-                    model !== editor.getModel() || !editor.hasTextFocus() || !activeRef.current ||
-                    hidden || historyBrowserActive || stateRef.current !== 'ready' ||
-                    editor.getSelections()?.length !== 1 || !editor.getSelection()?.isEmpty() ||
-                    token.isCancellationRequested) return;
+        return monaco.languages.registerInlineCompletionsProvider(
+            { scheme: 'inmemory' },
+            {
+                get debounceDelayMs() {
+                    return consoleSettings.inlineSuggestions?.delay ?? 50;
+                },
+                async provideInlineCompletions(model, position, _context, token) {
+                    const options = consoleSettings.inlineSuggestions;
+                    const target = editorHost.getActiveSessionId();
+                    if (
+                        !connection ||
+                        !target ||
+                        target !== sessionId ||
+                        !options ||
+                        options.mode === 'off' ||
+                        model !== editor.getModel() ||
+                        !editor.hasTextFocus() ||
+                        !activeRef.current ||
+                        hidden ||
+                        historyBrowserActive ||
+                        stateRef.current !== 'ready' ||
+                        editor.getSelections()?.length !== 1 ||
+                        !editor.getSelection()?.isEmpty() ||
+                        token.isCancellationRequested
+                    )
+                        return;
 
-                const range = model.getFullModelRange();
-                const prefix = model.getValueInRange(
-                    new monaco.Range(1, 1, position.lineNumber, position.column),
-                    monaco.editor.EndOfLinePreference.LF,
-                );
-                if (prefix.trim().length < options.minCharacters && !options.suggestNextCommand) return;
-                const version = model.getVersionId();
-                const source = new CancellationTokenSource();
-                const subscription = token.onCancellationRequested(() => source.cancel());
-                try {
-                    const values = await connection.sendRequest<string[]>(
-                        'console/getInlineSuggestions', { sessionId: target, prefix }, source.token,
+                    const range = model.getFullModelRange();
+                    const prefix = model.getValueInRange(
+                        new monaco.Range(1, 1, position.lineNumber, position.column),
+                        monaco.editor.EndOfLinePreference.LF,
                     );
-                    if (token.isCancellationRequested || editor.getModel() !== model ||
-                        model.isDisposed() || model.getVersionId() !== version ||
-                        target !== sessionId || target !== editorHost.getActiveSessionId() ||
-                        !activeRef.current || !editor.hasTextFocus() ||
-                        hidden || historyBrowserActive || stateRef.current !== 'ready' ||
-                        options !== consoleSettings.inlineSuggestions || !values?.length) return;
-                    return { items: values.map((insertText) => ({ insertText, range })) };
-                } catch {
-                    // Disposing the model or its RPC connection also cancels pending requests.
-                    return;
-                } finally {
-                    subscription.dispose();
-                    source.dispose();
-                }
+                    if (prefix.trim().length < options.minCharacters && !options.suggestNextCommand)
+                        return;
+                    const version = model.getVersionId();
+                    const source = new CancellationTokenSource();
+                    const subscription = token.onCancellationRequested(() => source.cancel());
+                    try {
+                        const values = await connection.sendRequest<string[]>(
+                            'console/getInlineSuggestions',
+                            { sessionId: target, prefix },
+                            source.token,
+                        );
+                        if (
+                            token.isCancellationRequested ||
+                            editor.getModel() !== model ||
+                            model.isDisposed() ||
+                            model.getVersionId() !== version ||
+                            target !== sessionId ||
+                            target !== editorHost.getActiveSessionId() ||
+                            !activeRef.current ||
+                            !editor.hasTextFocus() ||
+                            hidden ||
+                            historyBrowserActive ||
+                            stateRef.current !== 'ready' ||
+                            options !== consoleSettings.inlineSuggestions ||
+                            !values?.length
+                        )
+                            return;
+                        return { items: values.map((insertText) => ({ insertText, range })) };
+                    } catch {
+                        // Disposing the model or its RPC connection also cancels pending requests.
+                        return;
+                    } finally {
+                        subscription.dispose();
+                        source.dispose();
+                    }
+                },
+                disposeInlineCompletions() {},
             },
-            disposeInlineCompletions() {},
-        });
+        );
     }
 
     function shouldTriggerSuggestOnTab(): boolean {
@@ -1967,8 +1954,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_interactive_supports_focus -->
 <div
-    class="console-input"
-    class:hidden
+    class={['console-input', { hidden }]}
     role="textbox"
     tabindex="-1"
     onclick={() => {

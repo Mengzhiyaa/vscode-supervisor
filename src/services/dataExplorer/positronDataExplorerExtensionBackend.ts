@@ -45,6 +45,8 @@ export interface DataExplorerBackendTransport extends vscode.Disposable {
     /** Stable client identity. Defaults to provider ID plus dataset identity. */
     readonly clientId?: string;
     readonly onDidEmitEvent?: vscode.Event<DataExplorerBackendEvent>;
+    /** Rebuild the dataset from its source. Omit for read-only snapshots. */
+    refresh?(): Promise<void>;
     handleRpc(request: DataExplorerRpcRequest): Promise<unknown>;
 }
 
@@ -80,6 +82,7 @@ export class PositronDataExplorerExtensionBackend implements IDataExplorerComm {
     readonly onDidSchemaUpdate = this._onDidSchemaUpdate.event;
     readonly onDidDataUpdate = this._onDidDataUpdate.event;
     readonly onDidReturnColumnProfiles = this._onDidReturnColumnProfiles.event;
+    readonly refresh?: () => Promise<void>;
     readonly onDidClose = this._onDidClose.event;
 
     constructor(
@@ -89,6 +92,7 @@ export class PositronDataExplorerExtensionBackend implements IDataExplorerComm {
         readonly datasetId: string = datasetUri,
         readonly clientId: string = `${providerId}:${datasetId}`,
     ) {
+        this.refresh = _transport.refresh?.bind(_transport);
         this._disposables = [
             this._onDidSchemaUpdate,
             this._onDidDataUpdate,

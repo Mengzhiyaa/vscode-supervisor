@@ -3,7 +3,6 @@
   Port from Positron's ColumnNullPercent component in columnSummaryCell.tsx
 -->
 <script lang="ts">
-    import { onDestroy } from 'svelte';
     import type { DataGridHoverManager } from '../../dataGrid/classes/dataGridInstance';
     import { localize } from '../nls';
 
@@ -97,8 +96,10 @@
         hoverManager?.hideHover();
     }
 
-    onDestroy(() => {
-        hoverManager?.hideHover();
+    $effect(() => {
+        // Schema invalidation can clear the parent cell's props before teardown.
+        const manager = hoverManager;
+        return () => manager?.hideHover();
     });
 </script>
 
@@ -111,7 +112,7 @@
     onmouseleave={handleMouseLeave}
 >
     {#if displayNullPercent !== undefined}
-        <div class="text-percent" class:zero={nullPercent === 0}>
+        <div class={['text-percent', { zero: nullPercent === 0 }]}>
             {displayNullPercent}
         </div>
     {/if}

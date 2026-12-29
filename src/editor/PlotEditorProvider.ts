@@ -564,6 +564,10 @@ export class PlotEditorProvider implements vscode.Disposable {
         panel: vscode.WebviewPanel,
         connection: MessageConnection,
     ): void {
+        this._plotsService?.plotExport?.register(connection, (id) => {
+            const plot = id === plotId ? this._plotsService?.getEditorInstance(id) : undefined;
+            return plot instanceof PlotClientInstance ? plot : undefined;
+        });
         connection.onNotification(RpcProtocol.PlotEditorReadyNotification.type, () => {
             const content = this._currentPlotContent.get(plotId);
             if (content) {
@@ -779,11 +783,17 @@ export class PlotEditorProvider implements vscode.Disposable {
                 plot instanceof PlotClientInstance
                     ? await this._plotsService!.exportPlot(plotId, true)
                     : content.kind === 'image'
-                      ? await savePlotImage(
-                            content.data,
-                            `plot-${plotId}`,
-                            plot?.metadata.suggested_file_name,
-                        )
+                      ? await (this._plotsService?.plotExport
+                            ? this._plotsService.plotExport.saveImage(
+                                  content.data,
+                                  `plot-${plotId}`,
+                                  plot?.metadata.suggested_file_name,
+                              )
+                            : savePlotImage(
+                                  content.data,
+                                  `plot-${plotId}`,
+                                  plot?.metadata.suggested_file_name,
+                              ))
                       : await vscode.window.showSaveDialog({
                             defaultUri: vscode.Uri.file(`plot-${plotId.substring(0, 8)}.html`),
                             filters: {

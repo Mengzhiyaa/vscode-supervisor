@@ -420,11 +420,17 @@ export class KCApi implements PositronSupervisorApi {
         }
 
         if (candidate.cause !== undefined) {
-            this.log(redactLaunchText(`Caused by: ${summarizeError(candidate.cause)}`), vscode.LogLevel.Debug);
+            this.log(
+                redactLaunchText(`Caused by: ${summarizeError(candidate.cause)}`),
+                vscode.LogLevel.Debug,
+            );
             if (candidate.cause && typeof candidate.cause === 'object') {
                 const cause = candidate.cause as { stack?: unknown };
                 if (typeof cause.stack === 'string' && cause.stack.trim().length > 0) {
-                    this.log(redactLaunchText(`Cause stack trace: ${cause.stack}`), vscode.LogLevel.Debug);
+                    this.log(
+                        redactLaunchText(`Cause stack trace: ${cause.stack}`),
+                        vscode.LogLevel.Debug,
+                    );
                 }
             }
         }
@@ -683,7 +689,10 @@ export class KCApi implements PositronSupervisorApi {
                 outFile,
                 () => !this.serverSharesApplicationLifetime(),
                 (error) =>
-                    this.log(`Supervisor launcher: ${getErrorMessage(error)}`, vscode.LogLevel.Warning),
+                    this.log(
+                        `Supervisor launcher: ${getErrorMessage(error)}`,
+                        vscode.LogLevel.Warning,
+                    ),
             );
         } catch (error) {
             await fs.promises.rm(logDir, { recursive: true, force: true }).catch(() => undefined);
@@ -715,7 +724,13 @@ export class KCApi implements PositronSupervisorApi {
                     try {
                         const size = fs.fstatSync(fd).size;
                         const buffer = Buffer.alloc(Math.min(16 * 1024, size));
-                        const count = fs.readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+                        const count = fs.readSync(
+                            fd,
+                            buffer,
+                            0,
+                            buffer.length,
+                            size - buffer.length,
+                        );
                         if (count) {
                             return `; output:\n\n${redactLaunchText(buffer.toString('utf8', 0, count))}`;
                         }
@@ -739,7 +754,10 @@ export class KCApi implements PositronSupervisorApi {
                 lastOutput = readServerOutput();
             }
             void fs.promises.rm(logDir, { recursive: true, force: true }).catch((error) => {
-                this.log(`Could not remove server logs: ${getErrorMessage(error)}`, vscode.LogLevel.Debug);
+                this.log(
+                    `Could not remove server logs: ${getErrorMessage(error)}`,
+                    vscode.LogLevel.Debug,
+                );
             });
         });
 

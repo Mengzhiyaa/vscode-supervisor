@@ -583,8 +583,15 @@ export const methods = {
                     const values = readParams(methodName, params);
                     const plotId = readStringParam(methodName, values, 'plot_id');
                     const { width, height } = values;
-                    if (!plotId || typeof width !== 'number' || !Number.isFinite(width) || width <= 0 ||
-                        typeof height !== 'number' || !Number.isFinite(height) || height <= 0) {
+                    if (
+                        !plotId ||
+                        typeof width !== 'number' ||
+                        !Number.isFinite(width) ||
+                        width <= 0 ||
+                        typeof height !== 'number' ||
+                        !Number.isFinite(height) ||
+                        height <= 0
+                    ) {
                         throw new PositronCompatibilityError(
                             'Expected a plot ID and positive image dimensions',
                             RuntimeMethodErrorCode.InvalidParams,
@@ -612,23 +619,27 @@ export const methods = {
                             RuntimeMethodErrorCode.InvalidParams,
                         );
                     }
-                    let directory = values.default_dir == null
-                        ? undefined
-                        : readStringParam(methodName, values, 'default_dir');
+                    let directory =
+                        values.default_dir == null
+                            ? undefined
+                            : readStringParam(methodName, values, 'default_dir');
                     if (directory === undefined) {
                         const session = await getSessionForCall(options);
-                        directory = session?.dynState?.currentWorkingDirectory ??
+                        directory =
+                            session?.dynState?.currentWorkingDirectory ??
                             session?.metadata?.workingDirectory;
                     }
                     const defaultUri = directory ? vscode.Uri.file(directory) : undefined;
                     const selected = values.existing
-                        ? (await vscode.window.showOpenDialog({
-                              title,
-                              defaultUri,
-                              canSelectFiles: true,
-                              canSelectFolders: false,
-                              canSelectMany: false,
-                          }))?.[0]
+                        ? (
+                              await vscode.window.showOpenDialog({
+                                  title,
+                                  defaultUri,
+                                  canSelectFiles: true,
+                                  canSelectFolders: false,
+                                  canSelectMany: false,
+                              })
+                          )?.[0]
                         : await vscode.window.showSaveDialog({ title, defaultUri });
                     return resultReply(selected?.fsPath ?? null);
                 }

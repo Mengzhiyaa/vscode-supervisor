@@ -12,6 +12,7 @@ import type { BackendState, SchemaColumn } from '../dataGrid/types';
 import { PositronDataExplorerLayout, type ColumnValue, type WebviewMessage } from './types';
 
 type AugmentedBackendState = BackendState & {
+    __ark_supports_refresh?: boolean;
     __ark_file_options?: {
         supportsFileOptions?: boolean;
         fileHasHeaderRow?: boolean;
@@ -342,6 +343,7 @@ export class PositronDataExplorerInstance {
                       recoverable: false,
                   }
                 : null,
+            supportsRefresh: backendState?.__ark_supports_refresh === true,
             supportsFileOptions: fileOptions?.supportsFileOptions ?? state.supportsFileOptions,
             fileHasHeaderRow: fileOptions?.fileHasHeaderRow ?? state.fileHasHeaderRow,
             fileAvailableSheets: fileOptions?.availableSheets ?? state.fileAvailableSheets,

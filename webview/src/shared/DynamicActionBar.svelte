@@ -391,9 +391,13 @@
 
 <div
     bind:clientWidth={containerWidth}
-    class="positron-dynamic-action-bar"
-    class:border-top={borderTop}
-    class:border-bottom={borderBottom}
+    class={[
+        'positron-dynamic-action-bar',
+        {
+            'border-top': borderTop,
+            'border-bottom': borderBottom,
+        },
+    ]}
     role="toolbar"
     style:padding-left={`${paddingLeft}px`}
     style:padding-right={`${paddingRight}px`}

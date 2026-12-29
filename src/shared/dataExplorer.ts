@@ -142,7 +142,8 @@ export interface FormatOptions {
 export function parseSearchNumber(term: string) {
     const trimmed = term.trim();
     const text = /^[+-]?\d{1,3}(,\d{3})+(\.\d*)?$/.test(trimmed)
-        ? trimmed.replace(/,/g, '') : trimmed;
+        ? trimmed.replace(/,/g, '')
+        : trimmed;
     if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(text)) {
         return undefined;
     }
@@ -198,10 +199,14 @@ export function globalSearch(filters: readonly RowFilter[]): FilterGlobalSearch 
 }
 
 export function supportsGlobalSearch(features?: SetRowFiltersFeatures): boolean {
-    return features?.support_status === SupportStatus.Supported &&
-        !!features.supported_types?.some((entry) =>
-            entry.row_filter_type === RowFilterType.GlobalSearch &&
-            entry.support_status === SupportStatus.Supported);
+    return (
+        features?.support_status === SupportStatus.Supported &&
+        !!features.supported_types?.some(
+            (entry) =>
+                entry.row_filter_type === RowFilterType.GlobalSearch &&
+                entry.support_status === SupportStatus.Supported,
+        )
+    );
 }
 
 export interface ColumnFilter {

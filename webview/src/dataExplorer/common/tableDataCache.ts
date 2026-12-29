@@ -291,19 +291,31 @@ export class TableDataCache {
         const matches = (cell: DataCell, type?: ColumnDisplayType): boolean => {
             if (!term) return false;
             if (cell.kind !== DataCellKind.NON_NULL) {
-                return searchesMissingValues(term) && ![
-                    DataCellKind.INFINITY, DataCellKind.NEG_INFINITY, DataCellKind.UNKNOWN,
-                ].includes(cell.kind);
+                return (
+                    searchesMissingValues(term) &&
+                    ![
+                        DataCellKind.INFINITY,
+                        DataCellKind.NEG_INFINITY,
+                        DataCellKind.UNKNOWN,
+                    ].includes(cell.kind)
+                );
             }
-            if (type === ColumnDisplayType.Integer || type === ColumnDisplayType.Floating ||
-                type === ColumnDisplayType.Decimal) {
+            if (
+                type === ColumnDisplayType.Integer ||
+                type === ColumnDisplayType.Floating ||
+                type === ColumnDisplayType.Decimal
+            ) {
                 if (!numeric) return false;
                 const value = Number(cell.formatted.replace(/,/g, ''));
                 if (value === numeric.value) return true;
                 return value > numeric.lower && value < numeric.upper;
             }
-            return type !== ColumnDisplayType.Array && type !== ColumnDisplayType.Struct &&
-                type !== ColumnDisplayType.Unknown && cell.formatted.toLowerCase().includes(term);
+            return (
+                type !== ColumnDisplayType.Array &&
+                type !== ColumnDisplayType.Struct &&
+                type !== ColumnDisplayType.Unknown &&
+                cell.formatted.toLowerCase().includes(term)
+            );
         };
         let didChange = this._dataLoadFailed;
         this._dataLoadFailed = false;
@@ -326,7 +338,8 @@ export class TableDataCache {
                     const dataCell = decodeColumnValue(values[rowOffset] ?? '');
                     const rowIndex = rowIndices?.[rowOffset] ?? startRow + rowOffset;
                     if (term || params.searchMatches) {
-                        dataCell.searchMatch = params.searchMatches?.[columnOffset]?.[rowOffset] ??
+                        dataCell.searchMatch =
+                            params.searchMatches?.[columnOffset]?.[rowOffset] ??
                             matches(dataCell, this.getSchemaColumn(columnIndex)?.type_display);
                     }
                     columnCache.set(rowIndex, dataCell);
@@ -344,7 +357,9 @@ export class TableDataCache {
                 const text = rowLabels[rowOffset] ?? '';
                 this._rowLabelCache.set(rowIndex, {
                     text,
-                    match: params.rowLabelMatches?.[rowOffset] ?? (!!term && text.toLowerCase().includes(term)),
+                    match:
+                        params.rowLabelMatches?.[rowOffset] ??
+                        (!!term && text.toLowerCase().includes(term)),
                 });
             }
             didChange = true;

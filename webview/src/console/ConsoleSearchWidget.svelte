@@ -172,7 +172,7 @@
             oncontextmenu={(event) => event.stopPropagation()}
         >
             <div class="search-row">
-                <div class="search-input-container" class:invalid={isInvalidRegex}>
+                <div class={['search-input-container', { invalid: isInvalidRegex }]}>
                     <input
                         bind:this={inputElement}
                         bind:value={query}
@@ -187,8 +187,7 @@
                     <div class="search-input-controls">
                         <button
                             type="button"
-                            class="option-button"
-                            class:active={caseSensitive}
+                            class={['option-button', { active: caseSensitive }]}
                             title={localize('console.find.matchCase', 'Match Case')}
                             aria-label={localize('console.find.matchCase', 'Match Case')}
                             onclick={toggleCaseSensitive}
@@ -198,8 +197,7 @@
 
                         <button
                             type="button"
-                            class="option-button"
-                            class:active={wholeWord}
+                            class={['option-button', { active: wholeWord }]}
                             title={localize('console.find.matchWholeWord', 'Match Whole Word')}
                             aria-label={localize('console.find.matchWholeWord', 'Match Whole Word')}
                             onclick={toggleWholeWord}
@@ -209,8 +207,7 @@
 
                         <button
                             type="button"
-                            class="option-button"
-                            class:active={useRegex}
+                            class={['option-button', { active: useRegex }]}
                             title={localize('console.find.useRegex', 'Use Regular Expression')}
                             aria-label={localize('console.find.useRegex', 'Use Regular Expression')}
                             onclick={toggleRegex}
@@ -221,8 +218,10 @@
                 </div>
 
                 <span
-                    class="match-count"
-                    class:no-results={matchCount === 0 && query.length > 0 && !isInvalidRegex}
+                    class={[
+                        'match-count',
+                        { 'no-results': matchCount === 0 && query.length > 0 && !isInvalidRegex },
+                    ]}
                 >
                     {matchCountText}
                 </span>

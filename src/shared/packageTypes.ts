@@ -13,6 +13,10 @@ export interface LanguageRuntimePackage {
     publishedDate?: string;
     attached?: boolean;
     outdated?: boolean;
+    /** Provided by the interpreter bundle, possibly alongside a user-installed copy. */
+    bundled?: boolean;
+    /** Version installed in the environment independently of the bundle. */
+    environmentVersion?: string;
     description?: string;
     title?: string;
     author?: string;
@@ -39,3 +43,7 @@ export interface PackageSpec {
 }
 
 export type PackagesItemSize = 'card' | 'row';
+
+export function isBundledOnly(pkg: Partial<LanguageRuntimePackage>): boolean {
+    return pkg.bundled === true && pkg.environmentVersion === undefined;
+}

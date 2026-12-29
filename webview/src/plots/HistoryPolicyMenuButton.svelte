@@ -234,8 +234,7 @@
             <div class="menu-section-header" role="presentation">Visibility</div>
             {#each policies as policy, index}
                 <button
-                    class="menu-item"
-                    class:checked={currentPolicy === policy}
+                    class={['menu-item', { checked: currentPolicy === policy }]}
                     role="menuitemradio"
                     aria-checked={currentPolicy === policy}
                     tabindex={focusedItemIndex === index ? 0 : -1}
@@ -256,10 +255,9 @@
 
             <div class="menu-section-header" role="presentation">Position</div>
             {#each positions as position, index}
-                {@const menuIndex = policies.length + index}
+                {const menuIndex = $derived(policies.length + index)}
                 <button
-                    class="menu-item"
-                    class:checked={currentPosition === position}
+                    class={['menu-item', { checked: currentPosition === position }]}
                     role="menuitemradio"
                     aria-checked={currentPosition === position}
                     tabindex={focusedItemIndex === menuIndex ? 0 : -1}

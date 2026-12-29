@@ -465,3 +465,43 @@ export namespace LocatePointRequest {
 
     export const type = new RequestType<Params, Point | null, void>('plots/locatePoint');
 }
+
+export interface PlotExportOptions {
+    format: 'png' | 'svg' | 'jpeg' | 'pdf' | 'tiff';
+    width: number;
+    height: number;
+    resolution: number;
+    intrinsic: boolean;
+    preset: string;
+    locked: boolean;
+}
+
+export interface PlotExportDefaults {
+    options: PlotExportOptions;
+    resolutions: number[];
+    ppi: number;
+    pane: { width: number; height: number };
+    native?: { width: number; height: number };
+    pages: Record<string, { width: number; height: number }>;
+    pdfSize?: { width: number; height: number; preset: string };
+}
+
+export namespace PlotExportDefaultsRequest {
+
+    export interface Params {
+        plotId: string;
+    }
+
+    export const type = new RequestType<Params, PlotExportDefaults, void>('plots/exportDefaults');
+}
+
+export namespace PlotExportRequest {
+
+    export interface Params {
+        plotId: string;
+        options: PlotExportOptions;
+        action: 'save' | 'preview' | 'copy';
+    }
+
+    export const type = new RequestType<Params, string | null, void>('plots/exportImage');
+}

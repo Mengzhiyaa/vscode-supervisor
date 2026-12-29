@@ -124,8 +124,7 @@
 
         {#each bars as bar, i (i)}
             <rect
-                class="bin-count-hover"
-                class:hovered={hoveredIndex === i}
+                class={['bin-count-hover', { hovered: hoveredIndex === i }]}
                 x={bar.x}
                 y={bar.y}
                 width={bar.width}

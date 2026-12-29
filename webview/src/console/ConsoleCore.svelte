@@ -659,7 +659,8 @@
             Math.min(20, nextSettings?.sashSize ?? consoleSettings.sashSize),
         );
         const tabsEnabled = nextSettings?.tabsEnabled ?? consoleSettings.tabsEnabled ?? true;
-        const inlineSuggestions = nextSettings?.inlineSuggestions ?? consoleSettings.inlineSuggestions;
+        const inlineSuggestions =
+            nextSettings?.inlineSuggestions ?? consoleSettings.inlineSuggestions;
         const editorOptions = nextSettings?.editorOptions ?? consoleSettings.editorOptions;
 
         applyScrollbackSize(normalizedScrollbackSize);
@@ -683,7 +684,8 @@
             return;
         }
 
-        const layoutChanged = consoleSettings.sashSize !== sashSize || consoleSettings.tabsEnabled !== tabsEnabled;
+        const layoutChanged =
+            consoleSettings.sashSize !== sashSize || consoleSettings.tabsEnabled !== tabsEnabled;
         consoleSettings = {
             scrollbackSize: normalizedScrollbackSize,
             fontFamily: normalizedFontFamily,
@@ -2272,7 +2274,6 @@
                 session={activeSession}
                 switchableSessions={consoleSettings.tabsEnabled === false ? sessions : []}
                 onSelectSession={handleSetForegroundSession}
-                onRenameSession={handleRenameSession}
                 onShowTabs={() => setTabsEnabled(true)}
                 resourceUsageHistory={activeConsoleSessionId
                     ? (resourceUsageBySession.get(activeConsoleSessionId) ?? [])
@@ -2311,13 +2312,15 @@
                         void handleOpenInEditor(activeConsoleSessionId);
                     }
                 }}
-                onToggleResourceMonitor={() => {
-                    if (connection) {
-                        void connection.sendRequest('console/setShowResourceMonitor', {
-                            visible: !consoleSettings.showResourceMonitor,
-                        });
-                    }
-                }}
+                onToggleResourceMonitor={showSessionTabs
+                    ? undefined
+                    : () => {
+                          if (connection) {
+                              void connection.sendRequest('console/setShowResourceMonitor', {
+                                  visible: !consoleSettings.showResourceMonitor,
+                              });
+                          }
+                      }}
             />
 
             {#if visibleConsolePaneWidth > 0}
@@ -2333,6 +2336,7 @@
                             {revealRequest}
                             {openSearchRequest}
                             {findCommandRequest}
+                            onRenameSession={handleRenameSession}
                             onSelectAll={() => selectAllRuntimeItems(consoleInstance.sessionId)}
                             onFocusInput={() => requestInputFocus(consoleInstance.sessionId)}
                             onInsertText={(text) =>

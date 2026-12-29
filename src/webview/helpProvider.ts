@@ -25,6 +25,11 @@ export class HelpViewProvider extends BaseWebviewProvider {
         this._helpService.setHelpViewProvider(this);
         this._bindEntry(this._helpService.currentHelpEntry);
 
+        const foreground = this._helpService.onDidChangeForegroundSession?.(
+            () => void this._sendState(),
+        );
+        if (foreground) this._disposables.push(foreground);
+
         this._disposables.push(
             this._helpService.onDidChangeCurrentHelpEntry((entry) => {
                 this._bindEntry(entry);
@@ -95,6 +100,31 @@ export class HelpViewProvider extends BaseWebviewProvider {
     protected _registerRpcHandlers(connection: MessageConnection): void {
         this._webviewReady = false;
         this._stateGeneration++;
+        connection.onRequest(
+            HelpProtocol.HelpTopicsRequest.type,
+            async ({ sessionId, query }, token) => {
+                if (typeof query !== 'string') return [];
+                return this._helpService.suggestTopics(sessionId, query, token).catch(() => []);
+            },
+        );
+        connection.onRequest(
+            HelpProtocol.HelpSearchRequest.type,
+            ({ sessionId, query, exact, packageName }, token) => {
+                if (
+                    typeof query !== 'string' ||
+                    (packageName !== undefined && typeof packageName !== 'string')
+                ) {
+                    return false;
+                }
+                return this._helpService.searchForegroundHelp(
+                    sessionId,
+                    query,
+                    exact === true,
+                    packageName,
+                    token,
+                );
+            },
+        );
         connection.onNotification(HelpProtocol.HelpNavigateNotification.type, (params) => {
             if (!this._isCurrentEntry(params.entryId)) {
                 return;
@@ -273,6 +303,7 @@ export class HelpViewProvider extends BaseWebviewProvider {
                   }
                 : undefined,
             history,
+            sessionId: this._helpService.foregroundSessionId,
             canNavigateBackward: this._helpService.canNavigateBackward,
             canNavigateForward: this._helpService.canNavigateForward,
         });

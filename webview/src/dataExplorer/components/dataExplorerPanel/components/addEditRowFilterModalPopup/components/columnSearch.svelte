@@ -69,7 +69,7 @@
 </script>
 
 <div class="column-search-container">
-    <div class="column-search-input" class:focused>
+    <div class={['column-search-input', { focused }]}>
         <input
             bind:this={inputRef}
             class="text-input"

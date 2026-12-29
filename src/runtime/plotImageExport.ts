@@ -2,39 +2,43 @@ import * as vscode from 'vscode';
 import { decodeImageDataUri, imageExtension, imageFileName } from '../shared/imageDataUri';
 import type { PlotClientInstance } from './PlotClientInstance';
 import { PlotRenderFormat } from './comms/positronPlotComm';
-import { renderPlotForExport } from './plotExportSize';
 import { decodeImageDataUrl } from './imageDataUrl';
 
-/** Export settings never change the plot's display sizing policy or cached image. */
-export async function saveDynamicPlot(plot: PlotClientInstance): Promise<vscode.Uri | undefined> {
-    const format = await vscode.window.showQuickPick(
-        [
-            { label: 'PNG', format: PlotRenderFormat.Png },
-            { label: 'SVG', format: PlotRenderFormat.Svg },
-            { label: 'JPEG', format: PlotRenderFormat.Jpeg },
-            { label: 'PDF', format: PlotRenderFormat.Pdf },
-            { label: 'TIFF', format: PlotRenderFormat.Tiff },
-        ],
+export async function pickPlotFormat(previous?: string): Promise<PlotRenderFormat | undefined> {
+    const formats = Object.values(PlotRenderFormat);
+    const preferred = formats.find((format) => format === previous) ?? PlotRenderFormat.Png;
+    const choices = [preferred, ...formats.filter((format) => format !== preferred)];
+    const item = await vscode.window.showQuickPick(
+        choices.map((format) => ({ label: format.toUpperCase(), format })),
         {
             title: vscode.l10n.t('Export Plot'),
             placeHolder: vscode.l10n.t('Select the export format'),
         },
     );
-    if (!format) {
-        return undefined;
-    }
-    const data = await renderPlotForExport(plot, format.format, vscode.l10n.t('Export Plot'));
-    if (!data) return undefined;
-    if (format.format !== PlotRenderFormat.Pdf) {
-        return savePlotImage(data, `plot-${plot.id}`, plot.metadata.suggested_file_name);
+    return item?.format;
+}
+
+function saveTarget(filename: string, directory?: vscode.Uri) {
+    return directory ? vscode.Uri.joinPath(directory, filename) : vscode.Uri.file(filename);
+}
+
+export async function saveRenderedPlot(
+    plot: PlotClientInstance,
+    data: string,
+    format: PlotRenderFormat,
+    directory?: vscode.Uri,
+): Promise<vscode.Uri | undefined> {
+    if (format !== PlotRenderFormat.Pdf) {
+        return savePlotImage(data, `plot-${plot.id}`, plot.metadata.suggested_file_name, directory);
     }
     const pdf = decodeImageDataUrl(data);
     if (pdf.mimeType !== 'application/pdf') {
         throw new Error(vscode.l10n.t('The runtime did not return a PDF plot.'));
     }
     const uri = await vscode.window.showSaveDialog({
-        defaultUri: vscode.Uri.file(
+        defaultUri: saveTarget(
             imageFileName('image/pdf', `plot-${plot.id}`, plot.metadata.suggested_file_name),
+            directory,
         ),
         filters: { PDF: ['pdf'] },
     });
@@ -49,11 +53,15 @@ export async function savePlotImage(
     data: string,
     fallbackName: string,
     suggestedFileName?: string,
+    directory?: vscode.Uri,
 ): Promise<vscode.Uri | undefined> {
     const image = decodeImageDataUri(data);
     const extension = imageExtension(image.mimeType);
     const uri = await vscode.window.showSaveDialog({
-        defaultUri: vscode.Uri.file(imageFileName(image.mimeType, fallbackName, suggestedFileName)),
+        defaultUri: saveTarget(
+            imageFileName(image.mimeType, fallbackName, suggestedFileName),
+            directory,
+        ),
         filters: { [`${extension.toUpperCase()} Image`]: [extension] },
     });
     if (uri) {

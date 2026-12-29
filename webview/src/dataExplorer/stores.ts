@@ -35,6 +35,7 @@ export function createDataExplorerStores() {
         partial: boolean;
         retrying: boolean;
     }>({ failure: undefined, partial: false, retrying: false });
+    const searchDraft = writable<string | undefined>(undefined);
     const summarySearchText = writable('');
     const summarySortOrder = writable<SearchSchemaSortOrder>('original');
     const summaryExpandedColumns = writable(new Set<number>());
@@ -77,6 +78,7 @@ export function createDataExplorerStores() {
         errorMessage,
         columnProfiles,
         columnProfilesState,
+        searchDraft,
         summarySearchText,
         summarySortOrder,
         summaryExpandedColumns,

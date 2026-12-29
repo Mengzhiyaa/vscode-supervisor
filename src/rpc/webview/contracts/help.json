@@ -83,6 +83,11 @@
             {
               "name": "canNavigateForward",
               "type": "boolean"
+            },
+            {
+              "name": "sessionId",
+              "type": "string",
+              "optional": true
             }
           ]
         }
@@ -270,6 +275,87 @@
       "name": "HelpThemeChangedNotification",
       "method": "help/themeChanged",
       "paramsType": "{}"
+    },
+    {
+      "kind": "interface",
+      "name": "HelpTopicSuggestion",
+      "fields": [
+        {
+          "name": "label",
+          "type": "string"
+        },
+        {
+          "name": "topic",
+          "type": "string"
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "optional": true
+        },
+        {
+          "name": "package",
+          "type": "string",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "name": "HelpTopicsRequest",
+      "method": "help/topics",
+      "paramsType": "Params",
+      "resultType": "HelpTopicSuggestion[]",
+      "errorType": "void",
+      "declarations": [
+        {
+          "kind": "interface",
+          "name": "Params",
+          "fields": [
+            {
+              "name": "sessionId",
+              "type": "string"
+            },
+            {
+              "name": "query",
+              "type": "string"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "name": "HelpSearchRequest",
+      "method": "help/search",
+      "paramsType": "Params",
+      "resultType": "boolean",
+      "errorType": "void",
+      "declarations": [
+        {
+          "kind": "interface",
+          "name": "Params",
+          "fields": [
+            {
+              "name": "sessionId",
+              "type": "string"
+            },
+            {
+              "name": "query",
+              "type": "string"
+            },
+            {
+              "name": "exact",
+              "type": "boolean"
+            },
+            {
+              "name": "packageName",
+              "type": "string",
+              "optional": true
+            }
+          ]
+        }
+      ]
     }
   ]
 }

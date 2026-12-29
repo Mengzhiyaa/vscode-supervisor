@@ -222,7 +222,16 @@ input {
     overflow: auto;
 }
 
+.bundled {
+    padding: 1px 5px;
+    border-radius: 8px;
+    background: var(--vscode-badge-background);
+    color: var(--vscode-badge-foreground);
+    font-size: 11px;
+}
+
 .package-item {
+    user-select: none;
     min-height: 54px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(58px, auto) auto;
@@ -243,6 +252,17 @@ input {
 
 .package-item:hover {
     background: var(--vscode-list-hoverBackground);
+}
+
+.package-item:focus-visible,
+.search-result:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
+.package-item.selected .package-description,
+.package-item.selected .package-version {
+    color: inherit;
 }
 
 .package-item.selected {

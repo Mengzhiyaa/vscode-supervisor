@@ -245,7 +245,10 @@ export async function ensureLanguageTextMateTokenizerReady(
                 // Highlighting is optional. Let the editor start and retry on the next request.
                 if (tokenizerCache.get(normalizedLanguageId) === entry) {
                     tokenizerCache.delete(normalizedLanguageId);
-                    console.warn(`[TextMate] Failed to initialize '${normalizedLanguageId}'`, error);
+                    console.warn(
+                        `[TextMate] Failed to initialize '${normalizedLanguageId}'`,
+                        error,
+                    );
                 }
             }),
     };

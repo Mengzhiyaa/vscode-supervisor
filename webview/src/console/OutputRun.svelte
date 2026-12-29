@@ -155,8 +155,7 @@
 {#if hasHyperlink}
     <a
         href={outputRun.hyperlink?.url}
-        class="output-run output-link"
-        class:console-file-link={!!fileLocation}
+        class={['output-run output-link', { 'console-file-link': !!fileLocation }]}
         data-console-ansi-hyperlink={fileLocation ? 'true' : undefined}
         data-console-file-path={fileLocation?.path}
         data-console-file-line={fileLocation?.line}

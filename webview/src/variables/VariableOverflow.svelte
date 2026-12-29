@@ -73,10 +73,7 @@
 
 <div
     id={`variable-entry-${entryId}`}
-    class="variable-overflow"
-    class:selected
-    class:focused
-    class:disabled
+    class={['variable-overflow', { selected, focused, disabled }]}
     {style}
     role="treeitem"
     tabindex="-1"

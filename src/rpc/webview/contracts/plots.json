@@ -1197,6 +1197,124 @@
           ]
         }
       ]
+    },
+    {
+      "kind": "interface",
+      "name": "PlotExportOptions",
+      "fields": [
+        {
+          "name": "format",
+          "type": "'png' | 'svg' | 'jpeg' | 'pdf' | 'tiff'"
+        },
+        {
+          "name": "width",
+          "type": "number"
+        },
+        {
+          "name": "height",
+          "type": "number"
+        },
+        {
+          "name": "resolution",
+          "type": "number"
+        },
+        {
+          "name": "intrinsic",
+          "type": "boolean"
+        },
+        {
+          "name": "preset",
+          "type": "string"
+        },
+        {
+          "name": "locked",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "kind": "interface",
+      "name": "PlotExportDefaults",
+      "fields": [
+        {
+          "name": "options",
+          "type": "PlotExportOptions"
+        },
+        {
+          "name": "resolutions",
+          "type": "number[]"
+        },
+        {
+          "name": "ppi",
+          "type": "number"
+        },
+        {
+          "name": "pane",
+          "type": "{ width: number; height: number }"
+        },
+        {
+          "name": "native",
+          "type": "{ width: number; height: number }",
+          "optional": true
+        },
+        {
+          "name": "pages",
+          "type": "Record<string, { width: number; height: number }>"
+        },
+        {
+          "name": "pdfSize",
+          "type": "{ width: number; height: number; preset: string }",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "name": "PlotExportDefaultsRequest",
+      "method": "plots/exportDefaults",
+      "paramsType": "Params",
+      "resultType": "PlotExportDefaults",
+      "errorType": "void",
+      "declarations": [
+        {
+          "kind": "interface",
+          "name": "Params",
+          "fields": [
+            {
+              "name": "plotId",
+              "type": "string"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "request",
+      "name": "PlotExportRequest",
+      "method": "plots/exportImage",
+      "paramsType": "Params",
+      "resultType": "string | null",
+      "errorType": "void",
+      "declarations": [
+        {
+          "kind": "interface",
+          "name": "Params",
+          "fields": [
+            {
+              "name": "plotId",
+              "type": "string"
+            },
+            {
+              "name": "options",
+              "type": "PlotExportOptions"
+            },
+            {
+              "name": "action",
+              "type": "'save' | 'preview' | 'copy'"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

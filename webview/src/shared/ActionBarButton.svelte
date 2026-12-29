@@ -31,9 +31,7 @@
 
 <button
     type="button"
-    class={`action-bar-button ${buttonClass}`.trim()}
-    class:has-label={!!label}
-    class:fade-in={fadeIn}
+    class={['action-bar-button', buttonClass.trim(), { 'has-label': !!label, 'fade-in': fadeIn }]}
     {disabled}
     title={tooltip || ariaLabel}
     aria-label={ariaLabel}

@@ -4,6 +4,7 @@
      * Based on Positron's ConsoleInstance in consoleInstance.tsx
      */
     import { onMount, onDestroy, untrack } from 'svelte';
+    import { shiftWheelToHorizontal } from '$lib/wheel';
     import ContextMenu, { type ContextMenuEntry } from '../shared/ContextMenu.svelte';
     import ConsoleInstanceItems from './ConsoleInstanceItems.svelte';
     import ConsoleSearchWidget from './ConsoleSearchWidget.svelte';
@@ -40,6 +41,7 @@
         languageAssetsVersion = 0,
         charWidth = 0,
         submitting = false,
+        onRenameSession,
         onSelectAll,
         onFocusInput,
         onInsertText,
@@ -66,6 +68,7 @@
         languageAssetsVersion?: number;
         charWidth: number;
         submitting?: boolean;
+        onRenameSession: (id: string) => void;
         onSelectAll: () => void;
         onFocusInput: () => void;
         onInsertText: (text: string) => void;
@@ -145,6 +148,17 @@
             label: localize('common.selectAll', 'Select All'),
             onSelected: () => onSelectAll(),
         },
+        ...(consoleInstance.sessionMode === 'console' &&
+        consoleInstance.runtimeAttached &&
+        session.state !== 'exited'
+            ? [
+                  { separator: true as const },
+                  {
+                      label: localize('console.rename', 'Rename...'),
+                      onSelected: () => onRenameSession(session.id),
+                  },
+              ]
+            : []),
     ]);
 
     /**
@@ -703,6 +717,9 @@
      * Handle wheel events for scroll lock
      */
     function handleWheel(e: WheelEvent) {
+        if (e.ctrlKey || e.defaultPrevented) return;
+        e.stopPropagation();
+        if (shiftWheelToHorizontal(e)) return;
         if (e.deltaY < 0 && !scrollLocked) {
             // Scrolling up engages scroll lock
             const scrollable = consoleInstanceRef.scrollHeight > consoleInstanceRef.clientHeight;
@@ -926,8 +943,7 @@
 <div
     bind:this={consoleInstanceRef}
     id="console-panel-{session.id}"
-    class="console-instance"
-    class:hidden={!active}
+    class={['console-instance', { hidden: !active }]}
     role="tabpanel"
     tabindex="0"
     aria-label={session.name || session.runtimeName}

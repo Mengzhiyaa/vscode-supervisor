@@ -69,9 +69,7 @@
 <button
     type="button"
     bind:this={splitterRef}
-    class="vertical-splitter"
-    class:dragging={isDragging}
-    class:hovered
+    class={['vertical-splitter', { dragging: isDragging, hovered }]}
     aria-label={localize('console.resizeSessionList', 'Resize console session list')}
     style:width={`${Math.max(1, Math.min(20, sashSize))}px`}
     onpointerdown={handlePointerDown}

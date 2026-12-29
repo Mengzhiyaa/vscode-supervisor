@@ -547,9 +547,9 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
             protocol_version: kernelSpec.kernel_protocol_version,
         };
         this._launchArgs = redactLaunchArgs(args);
-        this._launchEnv = redactLaunchEnv(Object.fromEntries(
-            varActions.map(({ name, value }) => [name, value]),
-        ));
+        this._launchEnv = redactLaunchEnv(
+            Object.fromEntries(varActions.map(({ name, value }) => [name, value])),
+        );
         await this._api.newSession(session);
 
         this.log(
@@ -953,15 +953,14 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
         );
         // Dispatching new work also invalidates an in-flight state snapshot.
         this._runtimeStateVersion += 1;
-        this.sendRequest(execute)
-            .catch((err) => {
-                // This should be exceedingly rare; it represents a failure to send
-                // the request to Kallichore rather than a failure to execute it
-                this.log(
-                    `Failed to send execution request ${id}: ${getErrorMessage(err)}`,
-                    vscode.LogLevel.Error,
-                );
-            });
+        this.sendRequest(execute).catch((err) => {
+            // This should be exceedingly rare; it represents a failure to send
+            // the request to Kallichore rather than a failure to execute it
+            this.log(
+                `Failed to send execution request ${id}: ${getErrorMessage(err)}`,
+                vscode.LogLevel.Error,
+            );
+        });
     }
 
     private async _executeUnprocessed(
@@ -1368,7 +1367,9 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
         }
 
         const connectionFile = path.join(directory, 'connection.json');
-        await fs.promises.writeFile(connectionFile, JSON.stringify(connectionInfo), { mode: 0o600 });
+        await fs.promises.writeFile(connectionFile, JSON.stringify(connectionInfo), {
+            mode: 0o600,
+        });
         const session: JupyterSession = {
             state: {
                 sessionId: this.metadata.sessionId,
@@ -1483,9 +1484,9 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
         if (this.runtimeMetadata?.runtimePath) {
             diagnosticLines.push(`Runtime path: ${this.runtimeMetadata.runtimePath}`);
         }
-        const args = this._launchArgs ?? redactLaunchArgs(
-            this._kernelSpec?.argv ?? this._activeSession?.argv ?? [],
-        );
+        const args =
+            this._launchArgs ??
+            redactLaunchArgs(this._kernelSpec?.argv ?? this._activeSession?.argv ?? []);
         if (args.length) {
             diagnosticLines.push(`Kernel command: ${args.join(' ')}`);
         }
@@ -2141,7 +2142,8 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
             };
 
             socket.ws.onerror = (event) => {
-                const err = event.error ?? new Error(event.message || 'WebSocket connection failed');
+                const err =
+                    event.error ?? new Error(event.message || 'WebSocket connection failed');
                 if (this._socket !== socket) {
                     reject(err);
                     return;
@@ -2171,7 +2173,9 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
                     }
                     return;
                 }
-                const reason = redactLaunchText(`code ${evt.code}${evt.reason ? ': ' + evt.reason : ''}`);
+                const reason = redactLaunchText(
+                    `code ${evt.code}${evt.reason ? ': ' + evt.reason : ''}`,
+                );
                 this.log(
                     `Websocket closed with kernel in status ${this._runtimeState}: ${reason}`,
                     vscode.LogLevel.Info,
@@ -2341,9 +2345,9 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
         try {
             // Create the restart request
             const env = await this.buildEnvVarActions(true);
-            this._launchEnv = redactLaunchEnv(Object.fromEntries(
-                env.map(({ name, value }) => [name, value]),
-            ));
+            this._launchEnv = redactLaunchEnv(
+                Object.fromEntries(env.map(({ name, value }) => [name, value])),
+            );
             const restart: RestartSession = {
                 // Supply working directory if provided
                 working_directory: workingDirectory,
@@ -2540,7 +2544,8 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
             this._kernelDirectory &&
             (!this._established.isOpen() || this._runtimeState === positron.RuntimeState.Exited)
         ) {
-            void fs.promises.rm(this._kernelDirectory, { recursive: true, force: true })
+            void fs.promises
+                .rm(this._kernelDirectory, { recursive: true, force: true })
                 .catch(() => undefined);
             this._kernelDirectory = undefined;
         }

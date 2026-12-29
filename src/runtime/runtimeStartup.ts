@@ -729,7 +729,10 @@ export class RuntimeStartupService implements vscode.Disposable {
         ) {
             return;
         }
-        this._affiliatedSessionByLanguage.set(session.runtimeMetadata.languageId, session.sessionId);
+        this._affiliatedSessionByLanguage.set(
+            session.runtimeMetadata.languageId,
+            session.sessionId,
+        );
         void this._saveRuntimeAffiliation(session.runtimeMetadata);
     }
 

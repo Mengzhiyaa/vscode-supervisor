@@ -554,7 +554,8 @@ export class ExecutionHistoryService implements vscode.Disposable {
             return [];
         }
         const base =
-            entries.length > 0 && entries[entries.length - 1].input === entry.input &&
+            entries.length > 0 &&
+            entries[entries.length - 1].input === entry.input &&
             entries[entries.length - 1].debug === entry.debug
                 ? entries.slice(0, -1)
                 : [...entries];

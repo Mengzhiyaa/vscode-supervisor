@@ -114,9 +114,7 @@
                 <div class="menu-separator"></div>
             {:else}
                 <button
-                    class="menu-item"
-                    class:disabled={item.disabled}
-                    class:checked={item.checked}
+                    class={['menu-item', { disabled: item.disabled, checked: item.checked }]}
                     disabled={item.disabled}
                     onclick={() => handleItemClick(item)}
                     role="menuitem"

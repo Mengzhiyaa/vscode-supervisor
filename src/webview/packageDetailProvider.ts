@@ -166,6 +166,8 @@ export class PackageDetailProvider extends BaseWebviewProvider implements vscode
         if (livePackage) {
             Object.assign(pkg, {
                 version: livePackage.version,
+                bundled: livePackage.bundled,
+                environmentVersion: livePackage.environmentVersion,
                 attached: livePackage.attached,
                 outdated: livePackage.outdated,
                 latestVersion: livePackage.latestVersion,

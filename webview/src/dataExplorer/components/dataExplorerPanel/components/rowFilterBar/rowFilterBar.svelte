@@ -337,7 +337,7 @@
     });
 </script>
 
-<div class="row-filter-bar" class:has-filters={hasFilters}>
+<div class={['row-filter-bar', { 'has-filters': hasFilters }]}>
     <button
         type="button"
         class="row-filter-button"
@@ -368,9 +368,6 @@
     </button>
 
     <div class="filter-entries" bind:this={filterEntriesRef}>
-        {#if supportsGlobalSearch($explorerState.backendState?.supported_features?.set_row_filters)}
-            <SearchAllColumns />
-        {/if}
         {#if !rowFiltersHidden}
             {#each rowFilterDescriptors as entry (entry.filter.filter_id)}
                 <RowFilterWidget
@@ -408,6 +405,21 @@
             <span class="codicon codicon-positron-add-filter"></span>
         </button>
     </div>
+    {#if $explorerState.supportsRefresh}
+        <button
+            type="button"
+            class="row-filter-button refresh"
+            title={localize('dataExplorer.refresh', 'Refresh')}
+            aria-label={localize('dataExplorer.refresh', 'Refresh')}
+            disabled={$explorerState.isLoading}
+            onclick={() => postMessage({ type: 'refresh' })}
+        >
+            <span class="codicon codicon-refresh"></span>
+        </button>
+    {/if}
+    {#if canFilter && supportsGlobalSearch($explorerState.backendState?.supported_features?.set_row_filters)}
+        <SearchAllColumns />
+    {/if}
 
     {#if showFilterLimitDialog}
         <PositronModalDialog
@@ -470,7 +482,9 @@
         display: grid;
         grid-row: filter-bar / data-explorer;
         border-bottom: 1px solid var(--vscode-positronDataExplorer-border);
-        grid-template-columns: [icon] 24px [gutter] 8px [filters] 1fr [end];
+        grid-template-columns:
+            [icon] 24px [gutter] 8px [filters] minmax(0, 1fr)
+            [refresh] auto [end] auto;
         background-color: var(
             --vscode-positronDataExplorer-contrastBackground,
             var(--vscode-editor-background)
@@ -490,6 +504,11 @@
         grid-column: icon / gutter;
         border: 1px solid var(--vscode-positronDataExplorer-border);
         background-color: var(--vscode-positronDataExplorer-background);
+    }
+
+    .row-filter-button.refresh {
+        grid-column: refresh / end;
+        margin-inline: 4px;
     }
 
     .row-filter-button:hover:not(:disabled) {
@@ -542,7 +561,7 @@
         display: flex;
         flex-wrap: wrap;
         flex-direction: row;
-        grid-column: filters / end;
+        grid-column: filters / refresh;
     }
 
     .add-row-filter-button {

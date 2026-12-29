@@ -33,7 +33,11 @@ test('variables bootstraps an active session and shows the empty state', async (
         activeSessionId: 'session-1',
     });
 
-    await expect(page.getByText('No variables have been created.')).toBeVisible();
+    const tree = page.getByRole('tree');
+    await expect(tree.getByText('Variables created in your session appear here.')).toBeVisible();
+    await expect(
+        tree.getByRole('link', { name: 'View documentation for the Variables pane' }),
+    ).toBeVisible();
 });
 
 test('variables filter fills the secondary action bar and shrinks with the viewport', async ({

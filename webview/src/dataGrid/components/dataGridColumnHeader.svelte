@@ -196,8 +196,7 @@ ${columnLabel}`;
 
 <div
     bind:this={headerRef}
-    class="data-grid-column-header"
-    class:pinned
+    class={['data-grid-column-header', { pinned }]}
     role="presentation"
     data-column-index={columnIndex}
     style:left="{left}px"
@@ -213,13 +212,16 @@ ${columnLabel}`;
 
         {#if selected}
             <div
-                class="selection-overlay"
-                class:focused
-                class:selected-left={(columnSelectionState & ColumnSelectionState.SelectedLeft) !==
-                    0}
-                class:selected-right={(columnSelectionState &
-                    ColumnSelectionState.SelectedRight) !==
-                    0}
+                class={[
+                    'selection-overlay',
+                    {
+                        focused,
+                        'selected-left':
+                            (columnSelectionState & ColumnSelectionState.SelectedLeft) !== 0,
+                        'selected-right':
+                            (columnSelectionState & ColumnSelectionState.SelectedRight) !== 0,
+                    },
+                ]}
             ></div>
         {/if}
     {/if}
@@ -239,8 +241,8 @@ ${columnLabel}`;
                 onmouseleave={titleMouseLeave}
             >
                 {#each renderedColumnName as part, index (index)}
-                    {@const renderedPart = renderNamePart(part)}
-                    <span class:whitespace={renderedPart.whitespace}>{renderedPart.text}</span>
+                    {const renderedPart = $derived(renderNamePart(part))}
+                    <span class={{ whitespace: renderedPart.whitespace }}>{renderedPart.text}</span>
                 {/each}
             </div>
 
@@ -252,9 +254,13 @@ ${columnLabel}`;
         {#if columnSortKey}
             <div class="sort-indicator">
                 <div
-                    class="sort-icon codicon"
-                    class:codicon-arrow-up={columnSortKey.ascending}
-                    class:codicon-arrow-down={!columnSortKey.ascending}
+                    class={[
+                        'sort-icon codicon',
+                        {
+                            'codicon-arrow-up': columnSortKey.ascending,
+                            'codicon-arrow-down': !columnSortKey.ascending,
+                        },
+                    ]}
                     style:font-size="16px"
                 ></div>
                 <div class="sort-index">{columnSortKey.sortIndex + 1}</div>

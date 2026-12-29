@@ -34,7 +34,8 @@ export async function buildDataImportView(
     getSchema: (columnIndices: number[]) => Promise<TableSchema>,
 ): Promise<IDataImportView | undefined> {
     // Global search is transient. Importers reproduce only column predicates and sorts.
-    const rowFilters = state.row_filters.filter(isColumnFilter)
+    const rowFilters = state.row_filters
+        .filter(isColumnFilter)
         .filter((filter) => filter.is_valid !== false)
         .map(toImportRowFilter);
     const sortKeys = await resolveSortKeys(state.sort_keys, getSchema);

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { isBundledOnly } from '@shared/packageTypes';
     import { getErrorMessage } from '@shared/errors';
     import { onMount } from 'svelte';
     import type { MessageConnection } from 'vscode-jsonrpc/browser';
@@ -131,7 +132,19 @@
             <div class="header-main">
                 <div class="title-row">
                     <h1>{pkg?.displayName || detailState.packageName}</h1>
+                    {#if pkg?.bundled}<span class="pill"
+                            >{localize('packages.bundled', 'Bundled')}</span
+                        >{/if}
                     {#if pkg?.version}<span class="version">{pkg.version}</span>{/if}
+                    {#if pkg?.environmentVersion !== undefined}
+                        <span class="version"
+                            >{localize(
+                                'packages.environmentVersion',
+                                'Environment {0}',
+                                pkg.environmentVersion,
+                            )}</span
+                        >
+                    {/if}
                     {#if detailState.installed && pkg?.attached}<span class="pill"
                             >{localize('packages.detail.attached', 'Attached')}</span
                         >{/if}
@@ -141,14 +154,27 @@
                 <div class="actions">
                     {#if detailState.sessionAlive}
                         {#if !detailState.installed}
-                            <button class="primary" {disabled} onclick={() => runAction('install')}
+                            <button
+                                class="primary"
+                                {disabled}
+                                title={localize(
+                                    'packages.installName',
+                                    'Install {0}',
+                                    detailState.packageName,
+                                )}
+                                onclick={() => runAction('install')}
                                 >{localize('packages.detail.install', 'Install')}</button
                             >
-                        {:else}
+                        {:else if !pkg || !isBundledOnly(pkg)}
                             {#if pkg?.outdated}
                                 <button
                                     class="primary"
                                     {disabled}
+                                    title={localize(
+                                        'packages.updateName',
+                                        'Update {0}',
+                                        detailState.packageName,
+                                    )}
                                     onclick={() => runAction('update')}
                                     >{localize(
                                         'packages.detail.update',
@@ -156,7 +182,14 @@
                                     )}{pkg.latestVersion ? `: ${pkg.latestVersion}` : ''}</button
                                 >
                             {/if}
-                            <button {disabled} onclick={() => runAction('uninstall')}
+                            <button
+                                {disabled}
+                                title={localize(
+                                    'packages.uninstallName',
+                                    'Uninstall {0}',
+                                    detailState.packageName,
+                                )}
+                                onclick={() => runAction('uninstall')}
                                 >{localize('packages.detail.uninstall', 'Uninstall')}</button
                             >
                         {/if}
@@ -172,7 +205,14 @@
                         >
                     {/if}
                     {#if detailState.sessionAlive}
-                        <button {disabled} onclick={() => runAction('help')}
+                        <button
+                            {disabled}
+                            title={localize(
+                                'packages.helpName',
+                                'Show help for {0}',
+                                detailState.packageName,
+                            )}
+                            onclick={() => runAction('help')}
                             ><span class="codicon codicon-book"></span>{localize(
                                 'packages.detail.help',
                                 'Show Help',
@@ -210,7 +250,7 @@
                 aria-selected={activeTab === 'overview'}
                 aria-controls="panel-overview"
                 tabindex={activeTab === 'overview' ? 0 : -1}
-                class:active={activeTab === 'overview'}
+                class={{ active: activeTab === 'overview' }}
                 onkeydown={onTabKeydown}
                 onclick={() => (selectedTab = 'overview')}
                 >{localize('packages.detail.overview', 'Overview')}</button
@@ -222,7 +262,7 @@
                     aria-selected={activeTab === 'security'}
                     aria-controls="panel-security"
                     tabindex={activeTab === 'security' ? 0 : -1}
-                    class:active={activeTab === 'security'}
+                    class={{ active: activeTab === 'security' }}
                     onkeydown={onTabKeydown}
                     onclick={() => (selectedTab = 'security')}
                     >{localize('packages.detail.security', 'Security')}{vulnerabilities.length

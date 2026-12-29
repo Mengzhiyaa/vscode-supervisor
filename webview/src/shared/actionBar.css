@@ -388,8 +388,10 @@ body.vscode-high-contrast-light .action-bar-menu-button:hover:not(:disabled),
     z-index: 10000;
     min-width: 200px;
     max-width: 280px;
-    max-height: 400px;
+    max-height: min(400px, calc(100vh - 8px));
     overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
     background: var(
         --vscode-positronContextMenu-background,
         var(--vscode-menu-background)

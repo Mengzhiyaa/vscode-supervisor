@@ -1322,6 +1322,8 @@ test('data explorer replaces an in-flight summary retry after scrolling to new c
 test('data explorer requests summary schema and column profiles from summary interactions', async ({
     page,
 }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
     const backend = await openWebviewPage(page, 'dataExplorer');
     await expect(page.locator('.positron-data-explorer')).toBeVisible({ timeout: 15_000 });
     await expect
@@ -1436,12 +1438,17 @@ test('data explorer requests summary schema and column profiles from summary int
             ?.generation,
     });
 
-    const profileRequest = backend.waitForNextNotification(
-        DataExplorerMethods.requestColumnProfiles,
-    );
-    const summaryToggleButton = page.locator('.column-summary .expand-collapse-button').first();
+    expect(pageErrors).toEqual([]);
+    const summary = page.getByRole('region', { name: 'Column Summary' });
+    const species = summary.getByRole('row').filter({ hasText: 'species' });
+    const summaryToggleButton = species.getByRole('button');
+    await expect(summaryToggleButton).toBeEnabled();
+    const beforeExpand = backend.notificationCount(DataExplorerMethods.requestColumnProfiles);
     await summaryToggleButton.click();
-    const expandedProfileRequest = await profileRequest;
+    const expandedRequests = () =>
+        backend.notifications(DataExplorerMethods.requestColumnProfiles).slice(beforeExpand);
+    await expect.poll(() => expandedRequests().length).toBeGreaterThan(0);
+    const expandedProfileRequest = expandedRequests()[0];
     expect(expandedProfileRequest.params).toMatchObject({
         type: 'requestColumnProfiles',
         columnIndices: expect.arrayContaining([1]),
@@ -1453,10 +1460,10 @@ test('data explorer requests summary schema and column profiles from summary int
             {
                 columnIndex: 1,
                 profile: {
-                    profile_type: 'summary_stats',
+                    small_frequency_table: { values: ['setosa'], counts: [12] },
                     summary_stats: {
                         type_display: 'string',
-                        null_count: 0,
+                        string_stats: { num_empty: 0, num_unique: 1 },
                     },
                 },
             },
@@ -1464,6 +1471,7 @@ test('data explorer requests summary schema and column profiles from summary int
         requestId: (expandedProfileRequest.params as { requestId?: number }).requestId,
         generation: (expandedProfileRequest.params as { generation?: number }).generation,
     });
+    await expect(species.locator('.tabular-info .value')).toHaveText(['0', '1']);
 
     const requestCountAfterExpanded = backend.notificationCount(
         DataExplorerMethods.requestColumnProfiles,
@@ -1473,6 +1481,7 @@ test('data explorer requests summary schema and column profiles from summary int
     await expect
         .poll(() => backend.notificationCount(DataExplorerMethods.requestColumnProfiles))
         .toBe(requestCountAfterExpanded);
+    expect(pageErrors).toEqual([]);
 });
 
 test('data explorer batches null counts and adapts detail profile requests like Positron', async ({

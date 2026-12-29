@@ -340,9 +340,7 @@
 
 {#snippet memoryBar(compact = false)}
     <div
-        class:compact
-        class:low-memory={!!lowMemory}
-        class="memory-bar"
+        class={['memory-bar', { compact, 'low-memory': !!lowMemory }]}
         style:width={compact && meterSizing.barWidth !== undefined
             ? `${meterSizing.barWidth}px`
             : undefined}
@@ -355,13 +353,18 @@
     >
         {#if snapshot}
             {#each segments as segment (segment.id)}
-                {@const width = segmentWidth(segment.bytes)}
+                {const width = $derived(segmentWidth(segment.bytes))}
                 {#if width > 0}
                     <!-- svelte-ignore a11y_no_static_element_interactions -->
                     <div
-                        class={`memory-segment ${segment.className}`}
-                        class:highlighted={isSegmentHighlighted(segment.id)}
-                        class:dimmed={isSegmentDimmed(segment.id)}
+                        class={[
+                            'memory-segment',
+                            segment.className,
+                            {
+                                highlighted: isSegmentHighlighted(segment.id),
+                                dimmed: isSegmentDimmed(segment.id),
+                            },
+                        ]}
                         style:flex-basis={`${width}%`}
                         onmouseenter={() => (highlightedSegmentId = segment.id)}
                         onmouseleave={() => (highlightedSegmentId = null)}
@@ -383,9 +386,14 @@
         <span class="usage-size">{formatBytes(row.bytes)}</span>
         <div class="usage-bar-cell" aria-hidden="true">
             <div
-                class={`usage-bar ${row.className}`}
-                class:highlighted={highlightedSegmentId === row.id}
-                class:dimmed={!!highlightedSegmentId && highlightedSegmentId !== row.id}
+                class={[
+                    'usage-bar',
+                    row.className,
+                    {
+                        highlighted: highlightedSegmentId === row.id,
+                        dimmed: !!highlightedSegmentId && highlightedSegmentId !== row.id,
+                    },
+                ]}
                 style:flex-basis={`${rowWidth(row.bytes)}%`}
             ></div>
             <span class="usage-percent">{pctLabel(row.bytes)}</span>
@@ -397,8 +405,7 @@
     <button
         bind:this={anchorEl}
         bind:clientWidth={meterWidth}
-        class="memory-usage-meter"
-        class:low-memory={!!lowMemory}
+        class={['memory-usage-meter', { 'low-memory': !!lowMemory }]}
         title={tooltip}
         type="button"
         aria-label={tooltip}
@@ -418,7 +425,8 @@
             {@render memoryBar(true)}
         {/if}
         {#if meterSizing.layout !== 'hidden'}
-            <span class="memory-label" class:low-memory={!!lowMemory && !meterSizing.showWarning}
+            <span
+                class={['memory-label', { 'low-memory': !!lowMemory && !meterSizing.showWarning }]}
                 >{sizeLabel}</span
             >
             <span class="memory-arrow codicon codicon-positron-drop-down-arrow" aria-hidden="true"
@@ -429,8 +437,7 @@
     {#if expanded}
         <div
             bind:this={dropdownEl}
-            class="memory-dropdown"
-            class:low-memory={!!lowMemory}
+            class={['memory-dropdown', { 'low-memory': !!lowMemory }]}
             style={dropdownStyle}
             role="dialog"
             tabindex="-1"

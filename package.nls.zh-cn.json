@@ -1,4 +1,5 @@
 {
+  "interpreters.languageOrder.description": "按顺序指定解释器选择器中优先显示的语言 ID，其他语言按名称排序。",
   "supervisor.console.cancelCodeSubmission.title": "取消代码提交",
   "supervisor.console.runCodeAsIs.title": "按原样运行代码",
   "supervisor.console.quickSuggestionsMinimumLength.description": "控制台自动显示补全前，当前词至少需要输入的字符数。手动触发和补全触发字符可更早显示建议。",

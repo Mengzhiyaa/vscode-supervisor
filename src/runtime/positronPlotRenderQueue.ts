@@ -195,7 +195,12 @@ export class DeferredRender {
 
     constructor(
         public readonly renderRequest: RenderRequest,
-        public readonly options: { inches?: IPlotSize; preview?: boolean; owner?: object; onStart?: () => void } = {},
+        public readonly options: {
+            inches?: IPlotSize;
+            preview?: boolean;
+            owner?: object;
+            onStart?: () => void;
+        } = {},
     ) {
         this.deferred = new DeferredPromise<IRenderedPlot>();
     }

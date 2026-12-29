@@ -4,33 +4,25 @@
 -->
 <script lang="ts">
     import { localize } from '$lib/localization';
-    // Props using Svelte 5 runes
-    interface Props {
+    import ViewEmptyState from '../shared/ViewEmptyState.svelte';
+    let {
+        initializing = false,
+        hasFilter = false,
+    }: {
         initializing?: boolean;
         hasFilter?: boolean;
-        message?: string;
-    }
-
-    let { initializing = false, hasFilter = false, message }: Props = $props();
-
-    // Localized strings (matching Positron)
-    const noVariablesTitle = localize('variables.noVariables', 'No variables have been created.');
-    const noMatchingTitle = localize(
-        'variables.noMatches',
-        'No variables match the current filter.',
-    );
-
-    // Use custom message if provided, otherwise use default based on filter state
-    let displayMessage = $derived(message ?? (hasFilter ? noMatchingTitle : noVariablesTitle));
+    } = $props();
 </script>
 
 <div class="variables-empty">
     {#if initializing}
         <div class="title">...</div>
-    {:else}
+    {:else if hasFilter}
         <div class="title">
-            {displayMessage}
+            {localize('variables.noMatches', 'No variables match the current filter.')}
         </div>
+    {:else}
+        <ViewEmptyState pane="variables" />
     {/if}
 </div>
 
@@ -42,7 +34,7 @@
         align-items: center;
         justify-content: center;
         box-sizing: border-box;
-        padding: 20px;
+        padding: 0;
     }
 
     .title {

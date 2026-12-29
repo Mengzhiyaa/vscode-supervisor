@@ -487,9 +487,13 @@
     aria-modal="true"
 >
     <div
-        class="positron-modal-popup"
-        class:shadow-top={popupLayout.shadow === 'top'}
-        class:shadow-bottom={popupLayout.shadow === 'bottom'}
+        class={[
+            'positron-modal-popup',
+            {
+                'shadow-top': popupLayout.shadow === 'top',
+                'shadow-bottom': popupLayout.shadow === 'bottom',
+            },
+        ]}
         bind:this={popupRef}
         style={popupStyle}
     >

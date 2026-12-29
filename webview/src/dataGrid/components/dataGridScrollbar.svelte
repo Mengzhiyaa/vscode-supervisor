@@ -126,10 +126,14 @@
 </script>
 
 <div
-    class="scrollbar"
-    class:horizontal={orientation === 'horizontal'}
-    class:vertical={orientation === 'vertical'}
-    class:hidden={!showScrollbar}
+    class={[
+        'scrollbar',
+        {
+            horizontal: orientation === 'horizontal',
+            vertical: orientation === 'vertical',
+            hidden: !showScrollbar,
+        },
+    ]}
     bind:this={trackRef}
     onclick={handleTrackClick}
     onkeydown={handleTrackKeyDown}

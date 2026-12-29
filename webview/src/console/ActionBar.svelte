@@ -41,7 +41,6 @@
         readonly session?: SessionInfo;
         readonly switchableSessions: SessionInfo[];
         readonly onSelectSession: (id: string) => void;
-        readonly onRenameSession: (id: string) => void;
         readonly onShowTabs: () => void;
         readonly resourceUsageHistory?: Array<{ cpu_percent: number; memory_bytes: number }>;
         readonly showResourceMonitor?: boolean;
@@ -69,7 +68,6 @@
         session,
         switchableSessions,
         onSelectSession,
-        onRenameSession,
         onShowTabs,
         resourceUsageHistory = [],
         showResourceMonitor = true,
@@ -343,13 +341,19 @@
     tabindex="-1"
     data-trace-enabled={traceEnabled}
     oncontextmenu={(event) => {
-        if (!onToggleResourceMonitor) return;
-        if (!(event.target as Element).closest('.console-resource-monitor')) return;
+        // The host stops publishing samples when the monitor is hidden.
+        if (!onToggleResourceMonitor || !session || session.state === 'exited') return;
+        const target = event.target as Element;
+        if (
+            target.closest('button, select, input, a') &&
+            !target.closest('.console-resource-monitor')
+        )
+            return;
         event.preventDefault();
         contextMenuPoint = { x: event.clientX, y: event.clientY };
     }}
 >
-    {#if switchableSessions.length}
+    {#if switchableSessions.length > 1}
         <select
             class="session-selector"
             aria-label={localize('console.switchSession', 'Switch Console Session')}
@@ -359,15 +363,23 @@
                 const index = selector.selectedIndex;
                 selector.value = session?.id ?? '';
                 if (index < 0) return;
-                if (index < switchableSessions.length) onSelectSession(switchableSessions[index].id);
-                else if (index === switchableSessions.length && session) onRenameSession(session.id);
+                if (index < switchableSessions.length)
+                    onSelectSession(switchableSessions[index].id);
                 else onShowTabs();
             }}
         >
             {#each switchableSessions as item (item.id)}
-                <option value={item.id}>{item.name || item.runtimeName}</option>
+                <option value={item.id}>
+                    {item.state === 'exited'
+                        ? localize(
+                              'console.exitedSession',
+                              '{0} (Exited)',
+                              item.name || item.runtimeName,
+                          )
+                        : item.name || item.runtimeName}
+                </option>
             {/each}
-            <option disabled={!session}>{localize('console.rename', 'Rename...')}</option>
+            <option disabled>────────</option>
             <option>{localize('console.showTabs', 'Show Tabs')}</option>
         </select>
     {/if}

@@ -19,8 +19,7 @@
 </script>
 
 <span
-    class="runtime-status-icon codicon {iconClass}"
-    class:animate-spin={shouldAnimate}
+    class={['runtime-status-icon codicon', iconClass, { 'animate-spin': shouldAnimate }]}
     style="color: {iconColor}"
 ></span>
 

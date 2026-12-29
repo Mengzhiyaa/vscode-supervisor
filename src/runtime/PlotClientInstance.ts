@@ -622,7 +622,8 @@ export class PlotClientInstance extends RuntimeClientInstance {
                 throw error;
             },
         );
-        this._commProxy.render(request);
+        // A pending-state listener may already have superseded this request.
+        if (!request.isComplete) this._commProxy.render(request);
         return result;
     }
 

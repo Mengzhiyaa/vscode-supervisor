@@ -2388,9 +2388,15 @@ export class RuntimeSessionService implements vscode.Disposable, IRuntimeSession
                 );
                 this.setStartingSessionMaps(sessionMode, session.runtimeMetadata, notebookUri);
                 const restartPromise = restart().finally(() => {
-                    if (this._startingSessionsBySessionMapKey.get(sessionMapKey) === restartPromise) {
+                    if (
+                        this._startingSessionsBySessionMapKey.get(sessionMapKey) === restartPromise
+                    ) {
                         this._startingSessionsBySessionMapKey.delete(sessionMapKey);
-                        this.clearStartingSessionMaps(sessionMode, session.runtimeMetadata, notebookUri);
+                        this.clearStartingSessionMaps(
+                            sessionMode,
+                            session.runtimeMetadata,
+                            notebookUri,
+                        );
                     }
                 });
                 this._startingSessionsBySessionMapKey.set(sessionMapKey, restartPromise);

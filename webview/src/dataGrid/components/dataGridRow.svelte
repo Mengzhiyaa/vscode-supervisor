@@ -21,7 +21,7 @@
     const { instance } = getPositronDataGridContext();
 </script>
 
-<div class="data-grid-row" class:pinned style:top="{top}px" style:height="{height}px">
+<div class={['data-grid-row', { pinned }]} style:top="{top}px" style:height="{height}px">
     {#each columnDescriptors.pinnedColumnDescriptors as column (`p-${rowIndex}-${column.columnIndex}`)}
         <DataGridRowCell
             columnIndex={column.columnIndex}

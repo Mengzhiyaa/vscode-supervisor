@@ -177,12 +177,15 @@
     </span>
 {/snippet}
 
-<div class="menu-button-container" class:split>
+<div class={['menu-button-container', { split }]}>
     <button
         bind:this={buttonEl}
         type="button"
-        class={`action-bar-button action-bar-menu-button ${buttonClass}`.trim()}
-        class:has-label={!!label}
+        class={[
+            'action-bar-button action-bar-menu-button',
+            buttonClass.trim(),
+            { 'has-label': !!label },
+        ]}
         {disabled}
         title={tooltip || ariaLabel || label || ''}
         aria-label={ariaLabel || label || ''}

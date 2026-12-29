@@ -75,10 +75,7 @@
 
 <div
     id={`variable-entry-${groupId}`}
-    class="variable-group"
-    class:selected
-    class:focused
-    class:disabled
+    class={['variable-group', { selected, focused, disabled }]}
     {style}
     data-group-id={groupId}
     role="treeitem"
@@ -96,9 +93,13 @@
         onmouseup={handleChevronMouseUp}
     >
         <div
-            class="expand-collapse-icon codicon"
-            class:codicon-chevron-down={expanded}
-            class:codicon-chevron-right={!expanded}
+            class={[
+                'expand-collapse-icon codicon',
+                {
+                    'codicon-chevron-down': expanded,
+                    'codicon-chevron-right': !expanded,
+                },
+            ]}
         ></div>
     </div>
     <div class="title">{title}</div>

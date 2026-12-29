@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { isBundledOnly } from '@shared/packageTypes';
     import { getErrorMessage } from '@shared/errors';
     import { onDestroy, onMount } from 'svelte';
     import type { MessageConnection } from 'vscode-jsonrpc/browser';
@@ -25,6 +26,7 @@
         activeSession?: SessionState;
         busy: boolean;
         selectedPackage?: string;
+        selectedPackages?: string[];
         itemSize: PackagesItemSize;
     }
 
@@ -37,7 +39,9 @@
     let sessionGeneration = 0;
     let searchGeneration = 0;
     let lastRevision = -1;
-    let selectedPackage = $state<string | undefined>();
+    let selectedNames = $state<string[]>([]);
+    let selectionAnchor: string | undefined;
+    const selected = $derived(new Set(selectedNames.map((name) => name.toLowerCase())));
     let itemSize = $state<PackagesItemSize>('card');
     let filterText = $state('');
     let installText = $state('');
@@ -81,7 +85,7 @@
     const filteredPackages = $derived(
         deduplicatedPackages
             .filter((pkg) => {
-                if (parsedFilter.outdated && !pkg.outdated) return false;
+                if (parsedFilter.outdated && (!pkg.outdated || isBundledOnly(pkg))) return false;
                 if (parsedFilter.attached && !pkg.attached) return false;
                 if (!parsedFilter.text) return true;
                 return (
@@ -100,7 +104,21 @@
         new Set(deduplicatedPackages.map((pkg) => pkg.name.toLowerCase())),
     );
 
-    const outdatedCount = $derived(deduplicatedPackages.filter((pkg) => pkg.outdated).length);
+    const removable = $derived(
+        deduplicatedPackages.filter(
+            (pkg) => selected.has(pkg.name.toLowerCase()) && !isBundledOnly(pkg),
+        ),
+    );
+    const updates = $derived(removable.filter((pkg) => pkg.outdated && pkg.latestVersion));
+    const updateLabel = $derived(
+        localize('packages.updateSelection', 'Update selected packages ({0})', updates.length),
+    );
+    const uninstallLabel = $derived(
+        localize('packages.removeSelection', 'Uninstall selected packages ({0})', removable.length),
+    );
+    const outdatedCount = $derived(
+        deduplicatedPackages.filter((pkg) => pkg.outdated && !isBundledOnly(pkg)).length,
+    );
 
     function applyState(state: PackagesState): void {
         if (state.revision !== undefined) {
@@ -108,6 +126,7 @@
             lastRevision = state.revision;
         }
         if (state.activeSession?.id !== activeSession?.id) {
+            selectionAnchor = undefined;
             sessionGeneration++;
             searchGeneration++;
             searchResults = [];
@@ -120,7 +139,8 @@
         packages = state.packages ?? [];
         activeSession = state.activeSession;
         hostBusy = state.busy;
-        selectedPackage = state.selectedPackage;
+        selectedNames =
+            state.selectedPackages ?? (state.selectedPackage ? [state.selectedPackage] : []);
         itemSize = state.itemSize ?? 'card';
     }
 
@@ -254,11 +274,8 @@
     }
 
     function selectPackage(pkg: PackageItem, pinned = false): void {
-        selectedPackage = pkg.name;
-        connection?.sendNotification('packages/setSelected', {
-            name: pkg.name,
-            sessionId: activeSession?.id,
-        });
+        selectedNames = [pkg.name];
+        selectionAnchor = pkg.name.toLowerCase();
         if (connection && activeSession) {
             const generation = sessionGeneration;
             void connection
@@ -273,11 +290,68 @@
         }
     }
 
+    function setSelection(requested: string[]) {
+        const keys = new Set(requested.map((name) => name.toLowerCase()));
+        const names = deduplicatedPackages
+            .filter((pkg) => keys.has(pkg.name.toLowerCase()))
+            .map((pkg) => pkg.name);
+        if (names.length === 1) {
+            const single = filteredPackages.find((item) => item.name === names[0]);
+            if (single) {
+                const anchor = selectionAnchor;
+                selectPackage(single);
+                selectionAnchor = anchor;
+                return;
+            }
+        }
+        selectedNames = names;
+        connection?.sendNotification('packages/setSelected', {
+            names,
+            sessionId: activeSession?.id,
+        });
+    }
+
+    function selectInstalled(pkg: PackageItem, event: MouseEvent | KeyboardEvent) {
+        const toggle = event.ctrlKey || event.metaKey;
+        const name = pkg.name.toLowerCase();
+        const anchor = filteredPackages.findIndex(
+            (item) => item.name.toLowerCase() === selectionAnchor,
+        );
+        if (event.shiftKey && anchor >= 0) {
+            const index = filteredPackages.findIndex((item) => item.name.toLowerCase() === name);
+            if (index < 0) return;
+            const range = filteredPackages.slice(
+                Math.min(anchor, index),
+                Math.max(anchor, index) + 1,
+            );
+            const names = range.map((item) => item.name);
+            setSelection(toggle ? [...selectedNames, ...names] : names);
+        } else if (toggle) {
+            selectionAnchor = name;
+            setSelection(
+                selected.has(name)
+                    ? selectedNames.filter((value) => value.toLowerCase() !== name)
+                    : [...selectedNames, pkg.name],
+            );
+        } else {
+            selectPackage(pkg);
+        }
+    }
+
     function selectPackageFromKeyboard(event: KeyboardEvent, pkg: PackageItem): void {
         if (event.target !== event.currentTarget) return;
-        if (event.key === 'Enter' || event.key === ' ') {
+        const installed = (event.currentTarget as HTMLElement).classList.contains('package-item');
+        if (installed && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
             event.preventDefault();
-            selectPackage(pkg);
+            selectionAnchor = pkg.name.toLowerCase();
+            setSelection(filteredPackages.map((item) => item.name));
+        } else if (installed && event.key === 'Escape') {
+            event.preventDefault();
+            clearSelection();
+        } else if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            if (installed) selectInstalled(pkg, event);
+            else selectPackage(pkg);
         } else if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
             const element = event.currentTarget as HTMLElement;
             const entries = Array.from(
@@ -300,12 +374,23 @@
                         );
             event.preventDefault();
             entries[next]?.focus();
-            entries[next]?.click();
+            if (installed && filteredPackages[next]) {
+                if (event.shiftKey) {
+                    selectionAnchor ??= pkg.name.toLowerCase();
+                    selectInstalled(filteredPackages[next], event);
+                } else {
+                    // Moving focus alone must not open an editor or replace a multi-selection.
+                    selectionAnchor = filteredPackages[next].name.toLowerCase();
+                }
+            } else {
+                entries[next]?.click();
+            }
         }
     }
 
     function clearSelection(): void {
-        selectedPackage = undefined;
+        selectedNames = [];
+        selectionAnchor = undefined;
         connection?.sendNotification('packages/setSelected', { sessionId: activeSession?.id });
     }
 
@@ -375,7 +460,7 @@
     });
 </script>
 
-<main class="packages-view" class:busy>
+<main class={['packages-view', { busy }]}>
     <header class="packages-toolbar">
         <div class="session-label" title={activeSession?.name ?? ''}>
             {#if activeSession}
@@ -383,39 +468,43 @@
                 <span class="session-name">{activeSession.name}</span>
             {:else}
                 <span class="codicon codicon-package"></span>
-                <span class="session-name">Packages</span>
+                <span class="session-name">{localize('packages.title', 'Packages')}</span>
             {/if}
         </div>
         <div class="toolbar-actions">
             <button
-                class:active={itemSize === 'card'}
-                title="Card view"
-                aria-label="Card view"
+                class={{ active: itemSize === 'card' }}
+                title={localize('packages.cards', 'Card view')}
+                aria-label={localize('packages.cards', 'Card view')}
                 disabled={busy}
                 onclick={() => setItemSize('card')}
             >
                 <span class="codicon codicon-list-selection"></span>
             </button>
             <button
-                class:active={itemSize === 'row'}
-                title="Row view"
-                aria-label="Row view"
+                class={{ active: itemSize === 'row' }}
+                title={localize('packages.rows', 'Row view')}
+                aria-label={localize('packages.rows', 'Row view')}
                 disabled={busy}
                 onclick={() => setItemSize('row')}
             >
                 <span class="codicon codicon-list-flat"></span>
             </button>
             <button
-                title="Refresh"
-                aria-label="Refresh"
+                title={localize('packages.refresh', 'Refresh')}
+                aria-label={localize('packages.refresh', 'Refresh')}
                 disabled={!activeSession || busy}
                 onclick={refreshPackages}
             >
                 <span
-                    class="codicon"
-                    class:codicon-refresh={!busy}
-                    class:codicon-loading={busy}
-                    class:spin={busy}
+                    class={[
+                        'codicon',
+                        {
+                            'codicon-refresh': !busy,
+                            'codicon-loading': busy,
+                            spin: busy,
+                        },
+                    ]}
                 ></span>
             </button>
         </div>
@@ -433,14 +522,14 @@
             <div class="input-row">
                 <input
                     type="text"
-                    placeholder="pkg or pkg@version"
+                    placeholder={localize('packages.spec', 'pkg or pkg@version')}
                     bind:value={installText}
                     disabled={busy}
                     onkeydown={onInstallKeydown}
                 />
                 <button
-                    title="Install"
-                    aria-label="Install"
+                    title={localize('packages.detail.install', 'Install')}
+                    aria-label={localize('packages.detail.install', 'Install')}
                     disabled={busy || !installText.trim()}
                     onclick={installFromInput}
                 >
@@ -451,15 +540,15 @@
             <div class="input-row">
                 <input
                     type="text"
-                    placeholder="Search repository"
+                    placeholder={localize('packages.repository', 'Search repository')}
                     bind:value={searchText}
                     disabled={busy || searchLoading}
                     onkeydown={onSearchKeydown}
                 />
                 {#if searchText}
                     <button
-                        title="Clear search"
-                        aria-label="Clear search"
+                        title={localize('packages.clearSearch', 'Clear search')}
+                        aria-label={localize('packages.clearSearch', 'Clear search')}
                         disabled={busy || searchLoading}
                         onclick={clearSearch}
                     >
@@ -467,16 +556,20 @@
                     </button>
                 {/if}
                 <button
-                    title="Search"
-                    aria-label="Search"
+                    title={localize('packages.search', 'Search')}
+                    aria-label={localize('packages.search', 'Search')}
                     disabled={busy || searchLoading || !searchText.trim()}
                     onclick={searchPackages}
                 >
                     <span
-                        class="codicon"
-                        class:codicon-search={!searchLoading}
-                        class:codicon-loading={searchLoading}
-                        class:spin={searchLoading}
+                        class={[
+                            'codicon',
+                            {
+                                'codicon-search': !searchLoading,
+                                'codicon-loading': searchLoading,
+                                spin: searchLoading,
+                            },
+                        ]}
                     ></span>
                 </button>
             </div>
@@ -489,7 +582,9 @@
                         class="search-result"
                         role="button"
                         tabindex="0"
-                        onclick={() => selectPackage(pkg)}
+                        onclick={(event) => {
+                            if (event.detail < 2) selectPackage(pkg);
+                        }}
                         ondblclick={(event) => {
                             if (!(event.target as HTMLElement).closest('button'))
                                 selectPackage(pkg, true);
@@ -502,11 +597,17 @@
                         </span>
                         <span class="result-actions">
                             {#if installedPackageNames.has(pkg.name.toLowerCase())}
-                                <span class="installed-label">Installed</span>
+                                <span class="installed-label"
+                                    >{localize('packages.installed', 'Installed')}</span
+                                >
                             {:else}
                                 <button
-                                    title="Install"
-                                    aria-label={`Install ${pkg.name}`}
+                                    title={localize('packages.detail.install', 'Install')}
+                                    aria-label={localize(
+                                        'packages.installName',
+                                        'Install {0}',
+                                        pkg.name,
+                                    )}
                                     disabled={busy}
                                     onclick={(event) => {
                                         event.stopPropagation();
@@ -523,21 +624,70 @@
         {/if}
 
         <section class="list-header">
-            <div class="package-count">
-                <span>{filteredPackages.length}</span>
-                <span>installed</span>
-                {#if outdatedCount > 0}
-                    <span class="outdated-count">{outdatedCount} outdated</span>
-                {/if}
-            </div>
-            <button
-                title="Update all"
-                aria-label="Update all"
-                disabled={busy}
-                onclick={updateAllPackages}
-            >
-                <span class="codicon codicon-cloud-download"></span>
-            </button>
+            {#if selectedNames.length > 1}
+                <div class="package-count" role="status">
+                    {localize('packages.selected', '{0} selected', selectedNames.length)}
+                </div>
+                <button
+                    title={updateLabel}
+                    aria-label={updateLabel}
+                    disabled={busy || !updates.length}
+                    onclick={() =>
+                        runStateRequest('packages/update', {
+                            packages: updates.map((pkg) => ({
+                                name: pkg.name,
+                                version: pkg.latestVersion,
+                            })),
+                        })}
+                >
+                    <span class="codicon codicon-arrow-up"></span>
+                </button>
+                <button
+                    title={uninstallLabel}
+                    aria-label={uninstallLabel}
+                    disabled={busy || !removable.length}
+                    onclick={() =>
+                        runStateRequest('packages/uninstall', {
+                            packageNames: removable.map((pkg) => pkg.name),
+                        })}
+                >
+                    <span class="codicon codicon-trash"></span>
+                </button>
+                <button
+                    title={localize('packages.clearSelection', 'Clear selection')}
+                    aria-label={localize('packages.clearSelection', 'Clear selection')}
+                    onclick={clearSelection}
+                >
+                    <span class="codicon codicon-close"></span>
+                </button>
+            {:else}
+                <div class="package-count">
+                    <span
+                        >{localize(
+                            'packages.installedCount',
+                            '{0} installed',
+                            filteredPackages.length,
+                        )}</span
+                    >
+                    {#if outdatedCount > 0}
+                        <span class="outdated-count"
+                            >{localize(
+                                'packages.outdatedCount',
+                                '{0} outdated',
+                                outdatedCount,
+                            )}</span
+                        >
+                    {/if}
+                </div>
+                <button
+                    title={localize('packages.updateAll', 'Update all')}
+                    aria-label={localize('packages.updateAll', 'Update all')}
+                    disabled={busy}
+                    onclick={updateAllPackages}
+                >
+                    <span class="codicon codicon-cloud-download"></span>
+                </button>
+            {/if}
         </section>
 
         <div class="filter-row">
@@ -549,7 +699,7 @@
                 oninput={clearSelection}
             />
             <button
-                class:active={parsedFilter.outdated}
+                class={{ active: parsedFilter.outdated }}
                 aria-pressed={parsedFilter.outdated}
                 title={localize('packages.outdated', 'Outdated packages')}
                 aria-label={localize('packages.outdated', 'Outdated packages')}
@@ -557,7 +707,7 @@
                 ><span class="codicon codicon-arrow-up"></span></button
             >
             <button
-                class:active={parsedFilter.attached}
+                class={{ active: parsedFilter.attached }}
                 aria-pressed={parsedFilter.attached}
                 title={localize('packages.attached', 'Attached packages')}
                 aria-label={localize('packages.attached', 'Attached packages')}
@@ -575,7 +725,7 @@
             >
         </div>
 
-        <section class="package-list" class:row-mode={itemSize === 'row'}>
+        <section class={['package-list', { 'row-mode': itemSize === 'row' }]}>
             {#if filteredPackages.length === 0}
                 <div class="empty-state">
                     <span class="codicon codicon-package"></span>
@@ -588,46 +738,89 @@
             {:else}
                 {#each filteredPackages as pkg (pkg.name.toLowerCase())}
                     <div
-                        class="package-item"
-                        class:selected={selectedPackage === pkg.name}
-                        class:attached={pkg.attached}
-                        class:outdated={pkg.outdated}
+                        class={[
+                            'package-item',
+                            {
+                                selected: selected.has(pkg.name.toLowerCase()),
+                                attached: pkg.attached,
+                                outdated: pkg.outdated && !isBundledOnly(pkg),
+                            },
+                        ]}
+                        aria-pressed={selected.has(pkg.name.toLowerCase())}
                         role="button"
                         tabindex="0"
-                        onclick={() => selectPackage(pkg)}
+                        onclick={(event) => {
+                            if (event.detail < 2) selectInstalled(pkg, event);
+                        }}
                         ondblclick={(event) => {
-                            if (!(event.target as HTMLElement).closest('button'))
+                            if (
+                                !event.ctrlKey &&
+                                !event.metaKey &&
+                                !event.shiftKey &&
+                                !(event.target as HTMLElement).closest('button')
+                            ) {
                                 selectPackage(pkg, true);
+                            }
                         }}
                         onkeydown={(event) => selectPackageFromKeyboard(event, pkg)}
                     >
                         <span class="package-main">
                             <span class="package-title">
                                 <span class="package-name">{pkg.displayName || pkg.name}</span>
+                                {#if pkg.bundled}
+                                    <span
+                                        class="bundled"
+                                        title={isBundledOnly(pkg)
+                                            ? localize(
+                                                  'packages.bundledOnly',
+                                                  'Provided by the interpreter. No separate environment copy is installed.',
+                                              )
+                                            : undefined}
+                                        >{localize('packages.bundled', 'Bundled')}</span
+                                    >
+                                {/if}
                                 {#if pkg.attached}
-                                    <span class="attached-dot" title="Attached"></span>
+                                    <span
+                                        class="attached-dot"
+                                        title={localize('packages.detail.attached', 'Attached')}
+                                    ></span>
                                 {/if}
                             </span>
                             {#if itemSize === 'card' && pkg.description}
-                                <span class="package-description">{pkg.description}</span>
+                                <span class="package-description" title={pkg.description}
+                                    >{pkg.description}</span
+                                >
                             {/if}
                         </span>
 
                         <span class="package-version">
                             <span>{pkg.version}</span>
-                            {#if pkg.outdated && pkg.latestVersion}
+                            {#if pkg.environmentVersion !== undefined}
+                                <span
+                                    >{localize(
+                                        'packages.environmentVersion',
+                                        'Environment {0}',
+                                        pkg.environmentVersion,
+                                    )}</span
+                                >
+                            {/if}
+                            {#if pkg.outdated && pkg.latestVersion && !isBundledOnly(pkg)}
                                 <span class="latest-version">{pkg.latestVersion}</span>
                             {/if}
                         </span>
 
                         <span class="package-actions">
-                            {#if pkg.outdated}
+                            {#if pkg.outdated && !isBundledOnly(pkg)}
                                 <button
                                     title={localize(
                                         'packages.changeVersion',
                                         'Select package version',
                                     )}
-                                    aria-label={`Update ${pkg.name}`}
+                                    aria-label={localize(
+                                        'packages.updateName',
+                                        'Update {0}',
+                                        pkg.name,
+                                    )}
                                     disabled={busy}
                                     onclick={(event) => {
                                         event.stopPropagation();
@@ -638,9 +831,18 @@
                                 </button>
                             {/if}
                             <button
-                                title="Uninstall"
-                                aria-label={`Uninstall ${pkg.name}`}
-                                disabled={busy}
+                                title={isBundledOnly(pkg)
+                                    ? localize(
+                                          'packages.bundledOnly',
+                                          'Provided by the interpreter. No separate environment copy is installed.',
+                                      )
+                                    : localize('packages.uninstallName', 'Uninstall {0}', pkg.name)}
+                                aria-label={localize(
+                                    'packages.uninstallName',
+                                    'Uninstall {0}',
+                                    pkg.name,
+                                )}
+                                disabled={busy || isBundledOnly(pkg)}
                                 onclick={(event) => {
                                     event.stopPropagation();
                                     void uninstallPackage(pkg);
@@ -656,7 +858,7 @@
     {:else}
         <section class="empty-state full">
             <span class="codicon codicon-package"></span>
-            <span>No active package session</span>
+            <span>{localize('packages.noSession', 'No active package session')}</span>
         </section>
     {/if}
 </main>

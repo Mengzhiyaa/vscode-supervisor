@@ -50,8 +50,7 @@
 
 <div
     bind:this={monitorRef}
-    class:busy
-    class="console-resource-monitor"
+    class={['console-resource-monitor', { busy }]}
     role="img"
     aria-label={ariaLabel}
 >

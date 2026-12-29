@@ -15,6 +15,7 @@ export interface ShowHelpTopicParams {
      * The help topic to show.
      */
     topic: string;
+    package_name?: string;
 }
 
 /**
@@ -44,12 +45,14 @@ export interface ShowHelpParams {
      * Whether to focus the Help pane when the content is displayed.
      */
     focus: boolean;
+    search_id?: string;
 }
 
 /**
  * Event: Request to show help in the frontend.
  */
 export interface ShowHelpEvent {
+    search_id?: string;
     /**
      * The help content to show.
      */
@@ -72,6 +75,8 @@ export enum HelpFrontendEvent {
 
 export enum HelpBackendRequest {
     ShowHelpTopic = 'show_help_topic',
+    SearchHelp = 'search_help',
+    GetHelpTopics = 'get_help_topics',
 }
 
 /**
@@ -91,6 +96,7 @@ export class PositronHelpComm extends PositronBaseComm {
             'content',
             'kind',
             'focus',
+            'search_id',
         ]);
     }
 
@@ -105,7 +111,32 @@ export class PositronHelpComm extends PositronBaseComm {
      * @param topic The help topic to show.
      * @returns Whether the topic was found and shown.
      */
-    showHelpTopic(topic: string): Promise<boolean> {
-        return this.performRpc<boolean>('show_help_topic', ['topic'], [topic]);
+    showHelpTopic(topic: string, packageName?: string): Promise<boolean> {
+        return packageName === undefined
+            ? this.performRpc<boolean>('show_help_topic', ['topic'], [topic])
+            : this.performRpc<boolean>(
+                  'show_help_topic',
+                  ['topic', 'package_name'],
+                  [topic, packageName],
+              );
     }
+
+    searchHelp(query: string, searchId: string): Promise<boolean> {
+        return this.performRpc<boolean>('search_help', ['query', 'search_id'], [query, searchId]);
+    }
+
+    getHelpTopics(query: string): Promise<HelpTopicSuggestion[]> {
+        return this.performRpc<HelpTopicSuggestion[]>(
+            'get_help_topics',
+            ['query', 'limit'],
+            [query, 50],
+        );
+    }
+}
+
+export interface HelpTopicSuggestion {
+    label: string;
+    topic: string;
+    detail?: string;
+    package?: string;
 }

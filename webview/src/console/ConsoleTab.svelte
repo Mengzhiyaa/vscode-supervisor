@@ -112,6 +112,7 @@
     const contextMenuEntries = $derived.by((): ContextMenuEntry[] => [
         {
             label: renameLabel,
+            disabled: session.sessionMode !== 'console' || session.state === 'exited',
             icon: 'edit',
             onSelected: () => startRename(),
         },
@@ -275,6 +276,7 @@
      * Start renaming
      */
     function startRename() {
+        if (session.sessionMode !== 'console' || session.state === 'exited') return;
         editName = primarySessionName;
         isRenaming = true;
         setTimeout(() => {
@@ -414,8 +416,7 @@
 
 <div
     bind:this={tabRef}
-    class="tab-button"
-    class:tab-button--active={active}
+    class={['tab-button', { 'tab-button--active': active }]}
     role="tab"
     tabindex={active ? 0 : -1}
     aria-selected={active}

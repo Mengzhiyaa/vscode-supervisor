@@ -181,7 +181,11 @@ export function registerConsoleDefaults(
     });
     backend.onRequest(ConsoleMethods.getSettings, () => ({
         inlineSuggestions: {
-            mode: 'historyAndFiles', minCharacters: 3, delay: 50, maxLines: 3, suggestNextCommand: true,
+            mode: 'historyAndFiles',
+            minCharacters: 3,
+            delay: 50,
+            maxLines: 3,
+            suggestNextCommand: true,
         },
         scrollbackSize: 1000,
         fontFamily: 'var(--vscode-editor-font-family)',

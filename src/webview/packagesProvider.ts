@@ -1,3 +1,4 @@
+import { isBundledOnly } from '../shared/packageTypes';
 import * as vscode from 'vscode';
 import { MessageConnection } from 'vscode-jsonrpc/node';
 import { BaseWebviewProvider } from './baseProvider';
@@ -25,6 +26,7 @@ interface PackagesState {
     activeSession?: PackagesSessionState;
     busy: boolean;
     selectedPackage?: string;
+    selectedPackages: readonly string[];
     itemSize: PackagesItemSize;
 }
 
@@ -272,7 +274,8 @@ export class PackagesViewProvider extends BaseWebviewProvider implements vscode.
                 }
                 this._packagesService.setSelectedPackage(name);
                 this._openPackage(instance, name, params?.pinned === true);
-                this._sendState();
+                // Selection is already visible in the initiating webview. Echoing the full
+                // list here can revert a newer range selection on remote connections.
             },
         );
 
@@ -290,7 +293,7 @@ export class PackagesViewProvider extends BaseWebviewProvider implements vscode.
 
         connection.onNotification(
             'packages/setSelected',
-            (params: { name?: unknown; sessionId?: unknown }) => {
+            (params: { name?: unknown; names?: unknown; sessionId?: unknown }) => {
                 const instance = this._packagesService.activePackagesInstance;
                 if (
                     !instance ||
@@ -303,8 +306,18 @@ export class PackagesViewProvider extends BaseWebviewProvider implements vscode.
                     typeof params?.name === 'string' && params.name.trim().length > 0
                         ? params.name.trim()
                         : undefined;
-                this._packagesService.setSelectedPackage(name);
-                this._sendState();
+                if (Array.isArray(params?.names)) {
+                    const names = new Set(
+                        toPackageNames(params.names).map((item) => item.toLowerCase()),
+                    );
+                    this._packagesService.setSelectedPackages(
+                        instance.packages
+                            .filter((pkg) => names.delete(pkg.name.toLowerCase()))
+                            .map((pkg) => pkg.name),
+                    );
+                } else {
+                    this._packagesService.setSelectedPackage(name);
+                }
             },
         );
 
@@ -403,6 +416,7 @@ export class PackagesViewProvider extends BaseWebviewProvider implements vscode.
                 : undefined,
             busy: this._packagesService.isBusy,
             selectedPackage: this._packagesService.selectedPackage,
+            selectedPackages: this._packagesService.selectedPackages,
             itemSize: this._packagesService.itemSize,
         };
     }
@@ -464,6 +478,7 @@ export class PackagesViewProvider extends BaseWebviewProvider implements vscode.
                     await this._showPackageHelp?.(session, name);
                     return;
                 }
+                if (detail && isBundledOnly(detail) && action !== 'install') return;
                 if (action === 'uninstall') {
                     const uninstall = vscode.l10n.t('Uninstall');
                     const choice = await vscode.window.showWarningMessage(
@@ -552,16 +567,24 @@ export class PackagesViewProvider extends BaseWebviewProvider implements vscode.
         title: string,
         operation: (token: vscode.CancellationToken) => Promise<void>,
     ): Promise<boolean> {
+        const source = new vscode.CancellationTokenSource();
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
+            const work = operation(source.token);
+            const showProgress = new Promise<boolean>((resolve) => {
+                timer = setTimeout(() => resolve(true), 500);
+            });
+            if (!(await Promise.race([work.then(() => false), showProgress]))) return true;
             return await vscode.window.withProgress(
-                {
-                    title,
-                    location: vscode.ProgressLocation.Notification,
-                    cancellable: true,
-                },
+                { title, location: vscode.ProgressLocation.Notification, cancellable: true },
                 async (_progress, token) => {
-                    await operation(token);
-                    return !token.isCancellationRequested;
+                    const listener = token.onCancellationRequested(() => source.cancel());
+                    try {
+                        await work;
+                        return !token.isCancellationRequested;
+                    } finally {
+                        listener.dispose();
+                    }
                 },
             );
         } catch (error) {
@@ -572,6 +595,9 @@ export class PackagesViewProvider extends BaseWebviewProvider implements vscode.
                 return false;
             }
             throw error;
+        } finally {
+            clearTimeout(timer);
+            source.dispose();
         }
     }
 }

@@ -1,4 +1,5 @@
 import { getErrorMessage } from '../../shared/errors';
+import { isBundledOnly } from '../../shared/packageTypes';
 import * as vscode from 'vscode';
 import {
     type ILanguageRuntimePackageManager,
@@ -16,6 +17,20 @@ import {
 import { PackageVulnerabilityLookup } from './packageVulnerabilityLookup';
 import { CancellationToken, raceCancellationError, raceTimeout } from './packageAsync';
 import { type CachedPackageMetadata, PackageMetadataCache } from './packageMetadataCache';
+
+type PackageVersions = Pick<LanguageRuntimePackage, 'version' | 'environmentVersion'>;
+
+// The running interpreter may use a bundled copy while updates target the environment.
+function matchesVersions<T extends PackageVersions>(
+    entry: T | undefined,
+    versions: PackageVersions,
+): entry is T {
+    return (
+        entry !== undefined &&
+        entry.version === versions.version &&
+        entry.environmentVersion === versions.environmentVersion
+    );
+}
 
 function isCancellationError(error: unknown): boolean {
     return (
@@ -103,11 +118,15 @@ export class PositronPackagesInstance implements IPositronPackagesInstance, vsco
     get packages(): LanguageRuntimePackage[] {
         return this._packages.map((pkg) => {
             const metadata = this._metadataCache.get(pkg.name.toLowerCase());
-            return metadata?.version === pkg.version
+            return matchesVersions(metadata, pkg)
                 ? {
                       ...pkg,
-                      outdated: metadata.outdated ?? pkg.outdated,
-                      latestVersion: metadata.latestVersion ?? pkg.latestVersion,
+                      outdated: isBundledOnly(pkg)
+                          ? undefined
+                          : (metadata.outdated ?? pkg.outdated),
+                      latestVersion: isBundledOnly(pkg)
+                          ? undefined
+                          : (metadata.latestVersion ?? pkg.latestVersion),
                       vulnerabilities: this._vulnerabilityLookup?.enabled
                           ? metadata.vulnerabilities
                           : undefined,
@@ -178,18 +197,30 @@ export class PositronPackagesInstance implements IPositronPackagesInstance, vsco
         token?: vscode.CancellationToken,
     ): Promise<void> {
         await this._runOperation(this._onDidChangeUninstallState, token, async (effectiveToken) => {
-            await this._packageManager.uninstallPackages(packageNames, effectiveToken);
+            const protectedNames = this._bundledOnlyNames();
+            const removable = packageNames.filter(
+                (name) => !protectedNames.has(name.toLowerCase()),
+            );
+            if (!removable.length) return;
+            await this._packageManager.uninstallPackages(removable, effectiveToken);
             throwIfCancellationRequested(effectiveToken);
-            this._evictPackagesFromCache(packageNames);
+            this._evictPackagesFromCache(removable);
             await this._refreshPackagesInternal(effectiveToken);
         });
     }
 
+    private _bundledOnlyNames(): Set<string> {
+        return new Set(this._packages.filter(isBundledOnly).map((pkg) => pkg.name.toLowerCase()));
+    }
+
     async updatePackages(packages: PackageSpec[], token?: vscode.CancellationToken): Promise<void> {
         await this._runOperation(this._onDidChangeUpdateState, token, async (effectiveToken) => {
-            await this._packageManager.updatePackages(packages, effectiveToken);
+            const protectedNames = this._bundledOnlyNames();
+            const updatable = packages.filter((pkg) => !protectedNames.has(pkg.name.toLowerCase()));
+            if (!updatable.length) return;
+            await this._packageManager.updatePackages(updatable, effectiveToken);
             throwIfCancellationRequested(effectiveToken);
-            this._evictPackagesFromCache(packages.map((pkg) => pkg.name));
+            this._evictPackagesFromCache(updatable.map((pkg) => pkg.name));
             await this._refreshPackagesInternal(effectiveToken);
         });
     }
@@ -287,8 +318,9 @@ export class PositronPackagesInstance implements IPositronPackagesInstance, vsco
                 const cached =
                     this._persistedMetadataCache.isFresh(this._runtimeId) &&
                     visible.every((pkg) => {
+                        if (isBundledOnly(pkg)) return true;
                         const metadata = this._metadataCache.get(pkg.name.toLowerCase());
-                        return metadata?.version === pkg.version && metadata.outdated !== undefined;
+                        return matchesVersions(metadata, pkg) && metadata.outdated !== undefined;
                     });
                 if (cached) {
                     metadataStatus = 'cached';
@@ -324,7 +356,7 @@ export class PositronPackagesInstance implements IPositronPackagesInstance, vsco
                 this._packages.every((pkg) => {
                     const cached = this._metadataCache.get(pkg.name.toLowerCase());
                     return (
-                        cached?.version === pkg.version &&
+                        matchesVersions(cached, pkg) &&
                         cached.vulnerabilityPolicy === vulnerabilityPolicy &&
                         cached.vulnerabilitiesCheckedAt !== undefined &&
                         Date.now() - cached.vulnerabilitiesCheckedAt < 24 * 60 * 60 * 1000
@@ -350,7 +382,7 @@ export class PositronPackagesInstance implements IPositronPackagesInstance, vsco
                     : this._packages
                           .map((pkg) => {
                               const cached = this._metadataCache.get(pkg.name.toLowerCase());
-                              return cached?.version === pkg.version ? cached : undefined;
+                              return matchesVersions(cached, pkg) ? cached : undefined;
                           })
                           .find((metadata) => metadata?.vulnerabilitiesCheckedAt !== undefined)
                           ?.vulnerabilitySource;
@@ -453,12 +485,17 @@ export class PositronPackagesInstance implements IPositronPackagesInstance, vsco
                     continue;
                 }
                 const current = this._packages.find((item) => item.name.toLowerCase() === key);
-                if (current?.version !== pkg.version) {
+                if (!matchesVersions(current, pkg)) {
                     continue;
                 }
                 const previous = this._metadataCache.get(key);
                 this._metadataCache.set(key, {
-                    ...(previous?.version === pkg.version ? previous : { version: pkg.version }),
+                    ...(matchesVersions(previous, pkg)
+                        ? previous
+                        : {
+                              version: pkg.version,
+                              environmentVersion: pkg.environmentVersion,
+                          }),
                     vulnerabilities: result.vulnerabilities.get(key),
                     vulnerabilitiesCheckedAt: result.source.fetchedAt,
                     vulnerabilitySource: result.source,
@@ -671,16 +708,15 @@ export class PositronPackagesInstance implements IPositronPackagesInstance, vsco
             }
         }
         const uncachedPackages = [...visiblePackages.values()].filter((pkg) => {
+            if (isBundledOnly(pkg)) return false;
             const metadata = this._metadataCache.get(pkg.name.toLowerCase());
-            return (
-                fetchAll ||
-                metadata === undefined ||
-                metadata.version !== pkg.version ||
-                metadata.outdated === undefined
-            );
+            return fetchAll || !matchesVersions(metadata, pkg) || metadata.outdated === undefined;
         });
         const versionByName = new Map(
-            uncachedPackages.map((pkg) => [pkg.name.toLowerCase(), pkg.version]),
+            uncachedPackages.map(
+                ({ name, version, environmentVersion }) =>
+                    [name.toLowerCase(), { version, environmentVersion }] as const,
+            ),
         );
 
         if (uncachedPackages.length === 0) {
@@ -705,19 +741,17 @@ export class PositronPackagesInstance implements IPositronPackagesInstance, vsco
 
             for (const [name, packageMetadata] of metadata) {
                 const key = name.toLowerCase();
-                const version = versionByName.get(key);
-                if (version === undefined) {
+                const versions = versionByName.get(key);
+                if (!versions) {
                     continue;
                 }
                 const current = this._packages.find((pkg) => pkg.name.toLowerCase() === key);
-                if (current?.version !== version) {
+                if (!matchesVersions(current, versions) || isBundledOnly(current)) {
                     continue;
                 }
+                const previous = this._metadataCache.get(key);
                 this._metadataCache.set(key, {
-                    ...(this._metadataCache.get(key)?.version === version
-                        ? this._metadataCache.get(key)
-                        : {}),
-                    version,
+                    ...(matchesVersions(previous, versions) ? previous : versions),
                     outdated: packageMetadata.outdated,
                     latestVersion: packageMetadata.latestVersion,
                 });
@@ -734,7 +768,7 @@ export class PositronPackagesInstance implements IPositronPackagesInstance, vsco
             this._onDidRefreshPackagesInstance.fire(this.packages);
             return uncachedPackages.every((pkg) => {
                 const cached = this._metadataCache.get(pkg.name.toLowerCase());
-                return cached?.version === pkg.version && cached.outdated !== undefined;
+                return matchesVersions(cached, pkg) && cached.outdated !== undefined;
             });
         } finally {
             externalDisposable?.dispose();
@@ -785,7 +819,7 @@ export class PositronPackagesInstance implements IPositronPackagesInstance, vsco
         for (const pkg of this._packages) {
             const key = pkg.name.toLowerCase();
             const metadata = this._metadataCache.get(key);
-            if (metadata?.version === pkg.version) {
+            if (matchesVersions(metadata, pkg)) {
                 snapshot[key] = metadata;
             }
         }

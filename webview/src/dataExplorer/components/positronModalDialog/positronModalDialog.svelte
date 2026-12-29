@@ -224,8 +224,7 @@
 >
     <div
         bind:this={dialogBoxRef}
-        class="positron-modal-dialog-box"
-        class:positioned
+        class={['positron-modal-dialog-box', { positioned }]}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -277,6 +276,8 @@
         padding: 16px;
         position: absolute;
         overflow: auto;
+        scrollbar-width: thin;
+        scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
         white-space: pre-line;
     }
 

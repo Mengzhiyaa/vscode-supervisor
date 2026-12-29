@@ -191,25 +191,19 @@
 </script>
 
 <div
-    class="column-summary"
-    class:expanded
+    class={['column-summary', { expanded }]}
     onmousedown={handleMouseDown}
     ondblclick={handleDoubleClick}
     role="row"
     tabindex={-1}
 >
-    <div
-        class="cursor-indicator"
-        class:cursor={isCursor}
-        class:focused={isCursor && isFocused}
-    ></div>
+    <div class={['cursor-indicator', { cursor: isCursor, focused: isCursor && isFocused }]}></div>
 
     <div class="basic-info">
         <div class="left-gutter"></div>
 
         <button
-            class="expand-collapse-button"
-            class:disabled={!summaryStatsSupported}
+            class={['expand-collapse-button', { disabled: !summaryStatsSupported }]}
             onclick={toggleExpanded}
             disabled={!summaryStatsSupported}
             title={expanded
@@ -241,8 +235,8 @@
             onmouseleave={handleHoverLeave}
         >
             {#each renderedColumnName as part, index (index)}
-                {@const renderedPart = renderNamePart(part)}
-                <span class:whitespace={renderedPart.whitespace}>{renderedPart.text}</span>
+                {const renderedPart = $derived(renderNamePart(part))}
+                <span class={{ whitespace: renderedPart.whitespace }}>{renderedPart.text}</span>
             {/each}
         </div>
 

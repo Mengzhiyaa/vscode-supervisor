@@ -149,10 +149,14 @@
 </script>
 
 <div
-    class="activity-input"
-    class:executing={inputState === ActivityItemInputState.Executing}
-    class:cancelled={inputState === ActivityItemInputState.Cancelled}
-    class:unknown-after-reload={inputState === ActivityItemInputState.UnknownAfterReload}
+    class={[
+        'activity-input',
+        {
+            executing: inputState === ActivityItemInputState.Executing,
+            cancelled: inputState === ActivityItemInputState.Cancelled,
+            'unknown-after-reload': inputState === ActivityItemInputState.UnknownAfterReload,
+        },
+    ]}
     title={inputState === ActivityItemInputState.UnknownAfterReload
         ? 'Execution state could not be confirmed after reload. The code was not re-run.'
         : undefined}

@@ -686,12 +686,21 @@ export class DataExplorerWebviewBridge {
 
         connection.onNotification(DataExplorerRefreshNotification.type, async () => {
             logChannel.debug('[DataExplorerEditor] Received: dataExplorer/refresh');
-            await instance.runWithForegroundLoading(async () => {
-                await instance.runDataMutation(async () => {
-                    await instance.clientInstance.updateBackendState();
-                    await this.sendInitialize();
-                }, true);
-            });
+            try {
+                const client = instance.clientInstance;
+                await instance.runWithForegroundLoading(async () => {
+                    await instance.runDataMutation(async () => {
+                        if (client === instance.clientInstance) await client.refresh();
+                    }, true);
+                });
+            } catch (error) {
+                if (!this._isBackendDisconnected()) {
+                    this._sendError(
+                        vscode.l10n.t('Unable to refresh the data: {0}', getErrorMessage(error)),
+                        'refresh',
+                    );
+                }
+            }
         });
 
         connection.onNotification(DataExplorerSortNotification.type, async (params) => {
@@ -722,29 +731,36 @@ export class DataExplorerWebviewBridge {
         });
 
         connection.onNotification(DataExplorerSetSearchNotification.type, async (params) => {
-            if (typeof params?.term !== 'string' ||
-                !supportsGlobalSearch(instance.backendState?.supported_features?.set_row_filters)) {
+            if (
+                typeof params?.term !== 'string' ||
+                !supportsGlobalSearch(instance.backendState?.supported_features?.set_row_filters)
+            ) {
                 return;
             }
             try {
                 await this._mutateRowFilters((filters) => {
-                    const columns = filters.filter((f) => f.filter_type !== RowFilterType.GlobalSearch);
+                    const columns = filters.filter(
+                        (f) => f.filter_type !== RowFilterType.GlobalSearch,
+                    );
                     if (!params.term) {
                         return columns;
                     }
-                    const limit = vscode.workspace.getConfiguration().get<number>(
-                        'dataExplorer.search.maxCells', 10_000_000,
-                    );
-                    return [...columns, {
-                        filter_id: 'global-search',
-                        filter_type: RowFilterType.GlobalSearch,
-                        condition: RowFilterCondition.And,
-                        params: {
-                            term: params.term,
-                            max_cells: params.unlimited === true ? 0 : limit,
-                            format_options: instance.clientInstance.dataFormatOptions,
+                    const limit = vscode.workspace
+                        .getConfiguration()
+                        .get<number>('dataExplorer.search.maxCells', 10_000_000);
+                    return [
+                        ...columns,
+                        {
+                            filter_id: 'global-search',
+                            filter_type: RowFilterType.GlobalSearch,
+                            condition: RowFilterCondition.And,
+                            params: {
+                                term: params.term,
+                                max_cells: params.unlimited === true ? 0 : limit,
+                                format_options: instance.clientInstance.dataFormatOptions,
+                            },
                         },
-                    }];
+                    ];
                 });
             } catch (error) {
                 this._sendError(getErrorMessage(error), 'setSearch');
@@ -768,7 +784,9 @@ export class DataExplorerWebviewBridge {
                 await this._mutateRowFilters((currentFilters) => [
                     ...currentFilters.filter((f) => f.filter_type !== RowFilterType.GlobalSearch),
                     params.filter as RowFilter,
-                    ...currentFilters.filter((filter) => filter.filter_type === RowFilterType.GlobalSearch),
+                    ...currentFilters.filter(
+                        (filter) => filter.filter_type === RowFilterType.GlobalSearch,
+                    ),
                 ]);
             } catch (error) {
                 this._sendError(getErrorMessage(error), 'addFilter');
@@ -1438,6 +1456,7 @@ export class DataExplorerWebviewBridge {
             // a backend-reported error. A disconnected client without an
             // explicit error is presented as unavailable, not as an error.
             error_message: backendState.error_message,
+            __ark_supports_refresh: !disconnected && instance.clientInstance.supportsRefresh,
             __ark_file_options: {
                 supportsFileOptions:
                     instance.supportsFileOptions &&

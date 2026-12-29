@@ -358,8 +358,13 @@ export class PositronConnectionsService implements vscode.Disposable {
         private readonly _outputChannel: vscode.LogOutputChannel,
         profileState: vscode.Memento,
         secretStorage: vscode.SecretStorage,
+        workspaceState?: vscode.Memento,
     ) {
-        this.profileStore = new DataConnectionProfileStore(profileState, secretStorage);
+        this.profileStore = new DataConnectionProfileStore(
+            profileState,
+            secretStorage,
+            workspaceState,
+        );
         this._disposables.push(
             this._onDidChangeConnections,
             this._onDidFocusConnection,

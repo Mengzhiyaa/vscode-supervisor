@@ -236,11 +236,15 @@
                 {#if entry.isSeparator}
                     <div class="separator"></div>
                 {:else}
-                    {@const navigableIndex = navigableEntries.indexOf(entry)}
+                    {const navigableIndex = $derived(navigableEntries.indexOf(entry))}
                     <button
-                        class="item"
-                        class:highlighted={navigableIndex === highlightIndex}
-                        class:disabled={entry.disabled}
+                        class={[
+                            'item',
+                            {
+                                highlighted: navigableIndex === highlightIndex,
+                                disabled: entry.disabled,
+                            },
+                        ]}
                         disabled={entry.disabled}
                         type="button"
                         onfocus={() => {
@@ -259,7 +263,7 @@
                         aria-checked={entry.identifier === selectedIdentifier}
                     >
                         <div class="dropdown-entry">
-                            <div class="item-title" class:disabled={entry.disabled}>
+                            <div class={['item-title', { disabled: entry.disabled }]}>
                                 {entry.title}
                             </div>
                             {#if entry.group}
@@ -272,8 +276,11 @@
 
                         {#if entry.icon}
                             <div
-                                class="item-icon codicon codicon-{entry.icon}"
-                                class:disabled={entry.disabled}
+                                class={[
+                                    'item-icon codicon',
+                                    `codicon-${entry.icon}`,
+                                    { disabled: entry.disabled },
+                                ]}
                                 title={entry.title}
                             ></div>
                         {/if}

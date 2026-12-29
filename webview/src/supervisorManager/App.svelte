@@ -241,7 +241,7 @@
                 )}</button
             >
             <button class="primary" disabled={pending} onclick={() => refresh()}
-                ><span class:spin={pending} class="codicon codicon-refresh" aria-hidden="true"
+                ><span class={['codicon codicon-refresh', { spin: pending }]} aria-hidden="true"
                 ></span>{localize('supervisorManager.refresh', 'Refresh')}</button
             >
         </div>
@@ -280,16 +280,14 @@
             <div class="instance-list">
                 {#each managerState?.instances ?? [] as instance (instance.id)}
                     <button
-                        class="instance"
-                        class:selected={managerState?.selectedId === instance.id}
+                        class={['instance', { selected: managerState?.selectedId === instance.id }]}
                         aria-pressed={managerState?.selectedId === instance.id}
                         disabled={pending}
                         onclick={() => refresh(instance.id)}
                     >
                         <span class="instance-name"
                             ><span
-                                class="status-dot"
-                                class:online={instance.reachable}
+                                class={['status-dot', { online: instance.reachable }]}
                                 aria-hidden="true"
                             ></span>{instance.workspaceName}</span
                         >
@@ -328,7 +326,7 @@
                                       )}
                             </p>
                         </div>
-                        <span class="badge" class:warning={!detail.reachable}
+                        <span class={['badge', { warning: !detail.reachable }]}
                             >{!detail.reachable
                                 ? localize('supervisorManager.unavailable', 'Unavailable')
                                 : detail.busy

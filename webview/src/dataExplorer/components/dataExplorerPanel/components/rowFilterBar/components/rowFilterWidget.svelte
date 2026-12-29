@@ -35,7 +35,11 @@
 
     const isValid = $derived(rowFilter.props.isValid !== false);
     const columnName = $derived(rowFilter.schema.column_name);
-    const widgetTooltip = localize('positron.editFilter', 'Edit Filter');
+    const widgetTooltip = $derived(
+        !isValid && rowFilter.props.errorMessage
+            ? rowFilter.props.errorMessage
+            : localize('positron.editFilter', 'Edit Filter'),
+    );
     const clearTooltip = localize('positron.clearFilter', 'Clear Filter');
 
     function showHover(anchorElement: HTMLElement, content: string) {
@@ -92,8 +96,7 @@
 </script>
 
 <div
-    class="row-filter-widget"
-    class:invalid-row-filter-widget={!isValid}
+    class={['row-filter-widget', { 'invalid-row-filter-widget': !isValid }]}
     bind:this={widgetRef}
     data-filter-id={filterId}
     onclick={handleClick}

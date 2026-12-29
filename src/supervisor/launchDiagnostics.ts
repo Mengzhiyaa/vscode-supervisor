@@ -2,10 +2,26 @@ import { redactLogMessage } from '../logging/logSinks';
 
 // Match exact names. A runtime-specific prefix can also cover private credentials.
 const diagnosticVariables = new Set([
-    'PATH', 'PATHEXT', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR', 'TEMP', 'TMP',
-    'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH', 'VIRTUAL_ENV', 'CONDA_PREFIX',
-    'PYTHONHOME', 'PYTHONPATH', 'R_HOME', 'R_LIBS', 'R_LIBS_USER', 'R_LIBS_SITE',
-    'JUPYTER_PATH', 'JUPYTER_CONFIG_DIR',
+    'PATH',
+    'PATHEXT',
+    'SHELL',
+    'LANG',
+    'LC_ALL',
+    'TMPDIR',
+    'TEMP',
+    'TMP',
+    'LD_LIBRARY_PATH',
+    'DYLD_LIBRARY_PATH',
+    'VIRTUAL_ENV',
+    'CONDA_PREFIX',
+    'PYTHONHOME',
+    'PYTHONPATH',
+    'R_HOME',
+    'R_LIBS',
+    'R_LIBS_USER',
+    'R_LIBS_SITE',
+    'JUPYTER_PATH',
+    'JUPYTER_CONFIG_DIR',
 ]);
 
 const sensitiveName = /token|password|passwd|secret|key|credential|auth/i;
@@ -16,17 +32,19 @@ function hidesValue(option: string): boolean {
 }
 
 export function redactLaunchText(text: string): string {
-    return redactLogMessage(text
-        .replace(/(\b[a-z][\w+.-]{0,31}:\/\/)[^\s/?#]*@/gi, '$1<redacted>@')
-        .replace(/([?&](?:sig|signature)=)[^&#\s]+/gi, '$1<redacted>')
-        .replace(
-            /((?:^|\s)(?:--?[\w.-]*(?:token|password|passwd|secret|key|credential|auth)[\w.-]*|-[ce]|--eval|--command)\s+)("[^"]*"|'[^']*'|\S+)/gi,
-            '$1<redacted>',
-        )
-        .replace(
-            /((?:^|[^\w.-])(?:[\w.-]*(?:token|password|passwd|secret|key|credential|auth)[\w.-]*|--eval|--command)["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^\s;&|,}]+)/gi,
-            '$1<redacted>',
-        ));
+    return redactLogMessage(
+        text
+            .replace(/(\b[a-z][\w+.-]{0,31}:\/\/)[^\s/?#]*@/gi, '$1<redacted>@')
+            .replace(/([?&](?:sig|signature)=)[^&#\s]+/gi, '$1<redacted>')
+            .replace(
+                /((?:^|\s)(?:--?[\w.-]*(?:token|password|passwd|secret|key|credential|auth)[\w.-]*|-[ce]|--eval|--command)\s+)("[^"]*"|'[^']*'|\S+)/gi,
+                '$1<redacted>',
+            )
+            .replace(
+                /((?:^|[^\w.-])(?:[\w.-]*(?:token|password|passwd|secret|key|credential|auth)[\w.-]*|--eval|--command)["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^\s;&|,}]+)/gi,
+                '$1<redacted>',
+            ),
+    );
 }
 
 export function redactLaunchArgs(argv: readonly string[]): string[] {
@@ -44,10 +62,14 @@ export function redactLaunchArgs(argv: readonly string[]): string[] {
 }
 
 export function redactLaunchEnv(env: Record<string, string>): Record<string, string> {
-    return Object.fromEntries(Object.entries(env).map(([name, value]) => [
-        name,
-        diagnosticVariables.has(name.toUpperCase())
-            ? redactLaunchText(value)
-            : value ? '<set>' : '<empty>',
-    ]));
+    return Object.fromEntries(
+        Object.entries(env).map(([name, value]) => [
+            name,
+            diagnosticVariables.has(name.toUpperCase())
+                ? redactLaunchText(value)
+                : value
+                  ? '<set>'
+                  : '<empty>',
+        ]),
+    );
 }

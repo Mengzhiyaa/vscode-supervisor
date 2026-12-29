@@ -3,8 +3,12 @@
  *  Handles Help comm events and routes them to the Help view.
  *--------------------------------------------------------------------------------------------*/
 
+import { randomUUID } from 'node:crypto';
+import { JsonRpcErrorCode } from '../../runtime/comms/positronBaseComm';
 import { getErrorMessage } from '../../shared/errors';
 import * as vscode from 'vscode';
+import { RuntimeState } from '../../api';
+import { CancellationTokenSource, type CancellationToken } from 'vscode-jsonrpc/node';
 import { ViewIds } from '../../coreCommandIds';
 import { RuntimeSessionService } from '../../runtime/runtimeSession';
 import { RuntimeSession } from '../../runtime/session';
@@ -14,7 +18,7 @@ import { PositronHelpInstance } from './helpInstance';
 import { HelpEntry } from './helpEntry';
 import { IHelpEntry, IPositronHelpService } from './interfaces/helpService';
 import { isLocalhost } from './utils';
-import { HelpProxyService, HelpProxyInfo } from './helpProxyService';
+import { HelpProxyService } from './helpProxyService';
 
 export interface HelpViewProvider {
     reveal(preserveFocus: boolean): Promise<void>;
@@ -32,9 +36,13 @@ export class PositronHelpService implements IPositronHelpService {
     private _helpViewProvider: HelpViewProvider | undefined;
     private _welcomeUrl: string | undefined;
 
+    private readonly _clientChanged = new vscode.EventEmitter<void>();
+    private _search?: { id: string; cancel(): void; shown(): void };
+    private readonly _listeners: vscode.Disposable[] = [];
     private readonly _helpClients = new Map<string, HelpClientInstance>();
     private readonly _instancesBySessionId = new Map<string, PositronHelpInstance>();
     private readonly _proxyService: HelpProxyService;
+    private readonly _pendingOrigins = new Map<string, number>();
 
     private readonly _onDidChangeCurrentHelpEntryEmitter = new vscode.EventEmitter<
         IHelpEntry | undefined
@@ -70,17 +78,153 @@ export class PositronHelpService implements IPositronHelpService {
 
     readonly onDidChangeCurrentHelpEntry = this._onDidChangeCurrentHelpEntryEmitter.event;
 
+    get foregroundSessionId() {
+        return this._sessionManager.foregroundSession?.sessionId;
+    }
+
+    get onDidChangeForegroundSession() {
+        return this._sessionManager.onDidChangeForegroundSession;
+    }
+
+    private async _idleClient(sessionId: string, token: CancellationToken) {
+        const session = this._sessionManager.foregroundSession;
+        if (!session || session.sessionId !== sessionId || token.isCancellationRequested) return;
+        const listeners: vscode.Disposable[] = [];
+        try {
+            return await new Promise<HelpClientInstance | undefined>((resolve) => {
+                const check = () => {
+                    const client = this._helpClients.get(sessionId);
+                    if (
+                        this._sessionManager.foregroundSession !== session ||
+                        this._sessionEnded(session.state) ||
+                        token.isCancellationRequested
+                    ) {
+                        resolve(undefined);
+                    } else if (
+                        client &&
+                        (session.state === RuntimeState.Idle ||
+                            session.state === RuntimeState.Ready)
+                    ) {
+                        resolve(client);
+                    }
+                };
+                listeners.push(
+                    session.onDidChangeRuntimeState(check),
+                    this.onDidChangeForegroundSession(check),
+                    this._clientChanged.event(check),
+                    token.onCancellationRequested(() => resolve(undefined)),
+                );
+                const timer = setTimeout(() => resolve(undefined), 30_000);
+                listeners.push(new vscode.Disposable(() => clearTimeout(timer)));
+                check();
+            });
+        } finally {
+            listeners.forEach((listener) => listener.dispose());
+        }
+    }
+
+    private _sessionEnded(state: RuntimeState): boolean {
+        return [
+            RuntimeState.Restarting,
+            RuntimeState.Exiting,
+            RuntimeState.Exited,
+            RuntimeState.Offline,
+        ].includes(state);
+    }
+
+    async suggestTopics(sessionId: string, query: string, token: CancellationToken) {
+        if (!query.trim()) return [];
+        const client = await this._idleClient(sessionId, token);
+        if (!client || token.isCancellationRequested || this.foregroundSessionId !== sessionId)
+            return [];
+        const topics = await client.getHelpTopics(query.trim());
+        if (
+            token.isCancellationRequested ||
+            this.foregroundSessionId !== sessionId ||
+            client !== this._helpClients.get(sessionId)
+        )
+            return [];
+        return topics
+            .filter(
+                (item) => item && typeof item.label === 'string' && typeof item.topic === 'string',
+            )
+            .slice(0, 50);
+    }
+
+    async searchForegroundHelp(
+        sessionId: string,
+        query: string,
+        exact: boolean,
+        packageName: string | undefined,
+        token: CancellationToken,
+    ): Promise<boolean> {
+        const session = this._sessionManager.foregroundSession;
+        if (
+            !session ||
+            session.sessionId !== sessionId ||
+            !query.trim() ||
+            token.isCancellationRequested
+        )
+            return false;
+        this._search?.cancel();
+        const id = randomUUID();
+        const waiting = new CancellationTokenSource();
+        let finish!: (shown: boolean) => void;
+        const shown = new Promise<boolean>((resolve) => {
+            finish = resolve;
+        });
+        const cancel = () => {
+            if (this._search?.id === id) this._search = undefined;
+            waiting.cancel();
+            finish(false);
+        };
+        this._search = { id, cancel, shown: () => finish(true) };
+        const cancellation = token.onCancellationRequested(cancel);
+        const stateListener = session.onDidChangeRuntimeState((state) => {
+            if (this._sessionEnded(state)) cancel();
+        });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const client = await this._idleClient(sessionId, waiting.token);
+            if (!client || this._search?.id !== id || this._helpClients.get(sessionId) !== client)
+                return false;
+            timer = setTimeout(cancel, 30_000);
+            if (exact) return await Promise.race([client.showHelpTopic(query, packageName), shown]);
+
+            // search_help acknowledges the request. The page arrives separately via show_help.
+            const accepted = await Promise.race([client.searchHelp(query.trim(), id), shown]);
+            return accepted && (await shown);
+        } catch (error) {
+            const client = this._helpClients.get(sessionId);
+            if (
+                !exact &&
+                (error as { code?: number })?.code === JsonRpcErrorCode.MethodNotFound &&
+                this._search?.id === id &&
+                client
+            ) {
+                return await Promise.race([client.showHelpTopic(query.trim()), shown]);
+            }
+            throw error;
+        } finally {
+            clearTimeout(timer);
+            stateListener.dispose();
+            cancellation.dispose();
+            cancel();
+            waiting.dispose();
+        }
+    }
+
     initialize(): void {
         this._outputChannel.debug('[PositronHelpService] Initializing...');
-
-        this._sessionManager.onWillStartSession((e) => {
-            this._ensureInstance(e.session);
-        });
-
-        this._sessionManager.onDidDeleteRuntimeSession((sessionId) => {
-            this._disposeInstance(sessionId);
-            this.deleteHelpEntriesForSession(sessionId);
-        });
+        const foreground = this.onDidChangeForegroundSession?.(() => this._search?.cancel());
+        if (foreground) this._listeners.push(foreground);
+        this._listeners.push(
+            this._sessionManager.onWillStartSession(({ session }) => this._ensureInstance(session)),
+            this._sessionManager.onDidDeleteRuntimeSession((sessionId) => {
+                this._disposeInstance(sessionId);
+                this.deleteHelpEntriesForSession(sessionId);
+            }),
+        );
 
         for (const session of this._sessionManager.sessions) {
             this._ensureInstance(session);
@@ -97,6 +241,7 @@ export class PositronHelpService implements IPositronHelpService {
             return;
         }
 
+        this._search?.cancel();
         this._helpEntryIndex = helpEntryIndex;
         this._onDidChangeCurrentHelpEntryEmitter.fire(this._helpEntries[this._helpEntryIndex]);
     }
@@ -120,11 +265,13 @@ export class PositronHelpService implements IPositronHelpService {
     }
 
     navigate(fromUrl: string, toUrl: string): void {
+        this._search?.cancel();
         void this._navigateAsync(fromUrl, toUrl);
     }
 
     navigateBackward(): void {
         if (this._helpEntryIndex > 0) {
+            this._search?.cancel();
             this._helpEntryIndex -= 1;
             this._onDidChangeCurrentHelpEntryEmitter.fire(this._helpEntries[this._helpEntryIndex]);
         }
@@ -132,6 +279,7 @@ export class PositronHelpService implements IPositronHelpService {
 
     navigateForward(): void {
         if (this._helpEntryIndex < this._helpEntries.length - 1) {
+            this._search?.cancel();
             this._helpEntryIndex += 1;
             this._onDidChangeCurrentHelpEntryEmitter.fire(this._helpEntries[this._helpEntryIndex]);
         }
@@ -151,6 +299,7 @@ export class PositronHelpService implements IPositronHelpService {
             return;
         }
 
+        this._search?.cancel();
         const helpEntry = new HelpEntry(this._welcomeUrl, this._welcomeUrl, '', '', '');
         helpEntry.setTitle('Welcome');
         this._addHelpEntry(helpEntry);
@@ -161,6 +310,9 @@ export class PositronHelpService implements IPositronHelpService {
             instance.dispose();
         }
         this._instancesBySessionId.clear();
+        this._search?.cancel();
+        this._clientChanged.dispose();
+        this._listeners.splice(0).forEach((listener) => listener.dispose());
         this._helpClients.clear();
         this._proxyService.dispose();
         this._onDidChangeCurrentHelpEntryEmitter.dispose();
@@ -173,11 +325,19 @@ export class PositronHelpService implements IPositronHelpService {
     }
 
     registerHelpClient(session: RuntimeSession, client: HelpClientInstance): void {
+        if (
+            this.foregroundSessionId === session.sessionId &&
+            this._helpClients.has(session.sessionId)
+        ) {
+            this._search?.cancel();
+        }
         this._helpClients.set(session.sessionId, client);
+        this._clientChanged.fire();
     }
 
     unregisterHelpClient(sessionId: string): void {
-        this._helpClients.delete(sessionId);
+        if (!this._helpClients.delete(sessionId)) return;
+        if (this.foregroundSessionId === sessionId) this._search?.cancel();
     }
 
     updateCurrentEntryTitle(title?: string): void {
@@ -202,16 +362,28 @@ export class PositronHelpService implements IPositronHelpService {
         if (!isLocalhost(targetUrl.hostname)) {
             return;
         }
+        await this._withProxy(targetUrl, (sourceUrl) => {
+            const stored = this._helpEntries.find((candidate) => candidate === entry);
+            if (stored) stored.sourceUrl = sourceUrl;
+        });
+    }
+
+    /** Keep shared origins alive while any navigation is still acquiring its URL. */
+    private async _withProxy(target: URL, publish: (url: string) => void): Promise<void> {
+        const origin = target.origin;
+        this._pendingOrigins.set(origin, (this._pendingOrigins.get(origin) ?? 0) + 1);
         try {
-            const proxyInfo = await this._proxyService.startProxyServer(targetUrl.origin);
-            const storedEntry = this._helpEntries.find((candidate) => candidate === entry);
-            if (storedEntry) {
-                storedEntry.sourceUrl = this._proxyService.buildProxyUrl(targetUrl, proxyInfo);
-            }
+            const proxy = await this._proxyService.startProxyServer(origin);
+            publish(this._proxyService.buildProxyUrl(target, proxy));
         } catch (error) {
             this._outputChannel.error(
-                `[PositronHelpService] Failed to refresh help proxy for ${targetUrl.origin}: ${getErrorMessage(error)}`,
+                `[PositronHelpService] Failed to prepare help for ${origin}: ${getErrorMessage(error)}`,
             );
+        } finally {
+            const remaining = (this._pendingOrigins.get(origin) ?? 1) - 1;
+            if (remaining) this._pendingOrigins.set(origin, remaining);
+            else this._pendingOrigins.delete(origin);
+            this._stopUnusedProxy(origin);
         }
     }
 
@@ -219,7 +391,20 @@ export class PositronHelpService implements IPositronHelpService {
         session: RuntimeSession,
         showHelpEvent: ShowHelpEvent,
     ): Promise<void> {
+        const client = this._helpClients.get(session.sessionId);
+        const current = () =>
+            this._helpClients.get(session.sessionId) === client &&
+            (!showHelpEvent.search_id ||
+                (this._search?.id === showHelpEvent.search_id &&
+                    this.foregroundSessionId === session.sessionId));
+        const finishSearch = (success: boolean) => {
+            if (!showHelpEvent.search_id || !current()) return;
+            if (success) this._search?.shown();
+            else this._search?.cancel();
+        };
+        if (!current()) return;
         if (showHelpEvent.kind !== ShowHelpKind.Url) {
+            finishSearch(false);
             this._outputChannel.error(
                 `[PositronHelpService] Unsupported help event kind: ${showHelpEvent.kind}`,
             );
@@ -230,6 +415,7 @@ export class PositronHelpService implements IPositronHelpService {
         try {
             targetUrl = new URL(showHelpEvent.content);
         } catch (error) {
+            finishSearch(false);
             this._outputChannel.error(
                 `[PositronHelpService] Invalid help URL: ${showHelpEvent.content}`,
             );
@@ -240,41 +426,41 @@ export class PositronHelpService implements IPositronHelpService {
 
         if (!isLocalhost(targetUrl.hostname)) {
             try {
-                await vscode.env.openExternal(vscode.Uri.parse(targetUrl.toString()));
+                finishSearch(await vscode.env.openExternal(vscode.Uri.parse(targetUrl.toString())));
             } catch {
+                finishSearch(false);
                 vscode.window.showErrorMessage(`Unable to open '${targetUrl.toString()}'.`);
             }
             return;
         }
 
-        let proxyInfo: HelpProxyInfo | undefined;
-        try {
-            proxyInfo = await this._proxyService.startProxyServer(targetUrl.origin);
-        } catch (error) {
-            this._outputChannel.error(
-                `[PositronHelpService] Failed to start help proxy for ${targetUrl.origin}: ${getErrorMessage(error)}`,
+        let published = false;
+        await this._withProxy(targetUrl, (sourceUrl) => {
+            if (!current()) return;
+            this._addHelpEntry(
+                new HelpEntry(
+                    sourceUrl,
+                    targetUrl.toString(),
+                    session.runtimeMetadata.languageId,
+                    session.sessionId,
+                    session.runtimeMetadata.languageName,
+                ),
             );
-        }
-
-        if (!proxyInfo) {
-            vscode.window.showErrorMessage('The Ark help service is unavailable.');
+            published = true;
+            finishSearch(true);
+        });
+        if (!published) {
+            if (current()) {
+                finishSearch(false);
+                void vscode.window.showErrorMessage(
+                    vscode.l10n.t('The help service is unavailable.'),
+                );
+            }
             return;
         }
-
-        const sourceUrl = this._proxyService.buildProxyUrl(targetUrl, proxyInfo);
-
-        const helpEntry = new HelpEntry(
-            sourceUrl,
-            targetUrl.toString(),
-            session.runtimeMetadata.languageId,
-            session.sessionId,
-            session.runtimeMetadata.languageName,
-        );
-
-        this._addHelpEntry(helpEntry);
         // Keep the requested topic even if opening the view is delayed or fails.
         await this._revealHelpView(!showHelpEvent.focus);
-        if (showHelpEvent.focus) {
+        if (showHelpEvent.focus && this.currentHelpEntry?.targetUrl === targetUrl.toString()) {
             await this._helpViewProvider?.focus?.();
         }
     }
@@ -306,24 +492,28 @@ export class PositronHelpService implements IPositronHelpService {
             this._onDidChangeCurrentHelpEntryEmitter.fire(this.currentHelpEntry);
         }
 
-        toDelete.forEach((entry) => entry.dispose());
+        this._disposeEntries(toDelete);
+    }
 
-        const cleanupOrigins = new Set(toDelete.map((entry) => new URL(entry.targetUrl).origin));
-        const activeOrigins = new Set(
-            this._helpEntries.map((entry) => new URL(entry.targetUrl).origin),
-        );
+    private _disposeEntries(entries: HelpEntry[]): void {
+        const origins = new Set(entries.map((entry) => new URL(entry.targetUrl).origin));
+        entries.forEach((entry) => entry.dispose());
+        for (const origin of origins) this._stopUnusedProxy(origin);
+    }
 
-        cleanupOrigins.forEach((origin) => {
-            if (!activeOrigins.has(origin)) {
-                this._proxyService.stopProxyServer(origin);
-            }
-        });
+    private _stopUnusedProxy(origin: string): void {
+        if (
+            !this._pendingOrigins.has(origin) &&
+            !this._helpEntries.some((entry) => new URL(entry.targetUrl).origin === origin)
+        ) {
+            this._proxyService.stopProxyServer(origin);
+        }
     }
 
     private _ensureInstance(session: RuntimeSession): void {
-        if (this._instancesBySessionId.has(session.sessionId)) {
-            return;
-        }
+        const previous = this._instancesBySessionId.get(session.sessionId);
+        if (previous?.session === session) return;
+        previous?.dispose();
         const instance = new PositronHelpInstance(session, this, this._outputChannel);
         this._instancesBySessionId.set(session.sessionId, instance);
     }
@@ -380,31 +570,21 @@ export class PositronHelpService implements IPositronHelpService {
             return;
         }
 
-        let proxyInfo: HelpProxyInfo | undefined;
-        try {
-            proxyInfo = await this._proxyService.startProxyServer(targetUrl.origin);
-        } catch (error) {
-            this._outputChannel.error(
-                `[PositronHelpService] Failed to start help proxy for ${targetUrl.origin}: ${getErrorMessage(error)}`,
+        await this._withProxy(targetUrl, (sourceUrl) => {
+            if (current !== this.currentHelpEntry) return;
+            this._addHelpEntry(
+                new HelpEntry(
+                    sourceUrl,
+                    targetUrl.toString(),
+                    current.languageId,
+                    current.sessionId,
+                    current.languageName,
+                ),
             );
+        });
+        if (current === this.currentHelpEntry && current.targetUrl !== targetUrl.toString()) {
+            void vscode.window.showErrorMessage(vscode.l10n.t('The help service is unavailable.'));
         }
-
-        if (!proxyInfo) {
-            vscode.window.showErrorMessage('The Ark help service is unavailable.');
-            return;
-        }
-
-        const sourceUrl = this._proxyService.buildProxyUrl(targetUrl, proxyInfo);
-
-        const helpEntry = new HelpEntry(
-            sourceUrl,
-            targetUrl.toString(),
-            current.languageId,
-            current.sessionId,
-            current.languageName,
-        );
-
-        this._addHelpEntry(helpEntry);
     }
 
     private _addHelpEntry(helpEntry: HelpEntry): void {
@@ -425,7 +605,7 @@ export class PositronHelpService implements IPositronHelpService {
             ...this._helpEntries.splice(0, Math.max(0, this._helpEntries.length - 10)),
         ];
 
-        deletedHelpEntries.forEach((entry) => entry.dispose());
+        this._disposeEntries(deletedHelpEntries);
 
         this._helpEntryIndex = this._helpEntries.length - 1;
         this._onDidChangeCurrentHelpEntryEmitter.fire(this.currentHelpEntry);

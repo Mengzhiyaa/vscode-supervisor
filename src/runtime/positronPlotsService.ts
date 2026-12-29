@@ -6,7 +6,8 @@
 import { getErrorMessage, formatErrorForLogging } from '../shared/errors';
 import * as vscode from 'vscode';
 import { LanguageRuntimeClientType, LanguageRuntimeSessionMode } from '../api';
-import { savePlotImage, saveDynamicPlot, offerPlotImageExport } from './plotImageExport';
+import { PlotExportService } from './plotExportService';
+import { offerPlotImageExport } from './plotImageExport';
 import { CoreCommandIds } from '../coreCommandIds';
 import type { IPlotSize, IPositronPlotSizingPolicy } from './sizingPolicy';
 import { PlotSizingPolicyAuto } from './sizingPolicyAuto';
@@ -35,7 +36,11 @@ import {
 } from './runtimeOutputKind';
 import { RuntimeSession } from './session';
 import { RuntimeSessionService } from './runtimeSession';
-import { type LanguageRuntimeMessageCommOpen, RuntimeClientType, RuntimeState } from '../internal/runtimeTypes';
+import {
+    type LanguageRuntimeMessageCommOpen,
+    RuntimeClientType,
+    RuntimeState,
+} from '../internal/runtimeTypes';
 import { parseDarkFilter, parseHistoryPolicy, parseHistoryPosition } from '../shared/plots';
 import {
     type IPositronPlotsService,
@@ -278,6 +283,7 @@ export class PositronPlotsService implements IPositronPlotsService, vscode.Dispo
     /**
      * Workspace storage for plot persistence.
      */
+    readonly plotExport: PlotExportService;
     private readonly _workspaceState?: vscode.Memento;
 
     /**
@@ -295,6 +301,7 @@ export class PositronPlotsService implements IPositronPlotsService, vscode.Dispo
     constructor(outputChannel?: vscode.LogOutputChannel, context?: vscode.ExtensionContext) {
         this._outputChannel = outputChannel;
         this._workspaceState = context?.workspaceState;
+        this.plotExport = new PlotExportService(this._workspaceState);
 
         this._loadAllPlotMetadata();
         // Initialize sizing policies (matching Positron's core policies)
@@ -851,8 +858,12 @@ export class PositronPlotsService implements IPositronPlotsService, vscode.Dispo
 
         // Publish selection first so following views never echo a temporary fallback.
         if (this._selectedPlotId === id) {
-            const next = this._plots.find((plot, i) => i >= index && !this._isClosingPlot(plot))
-                ?? this._plots.slice(0, index).reverse().find((plot) => !this._isClosingPlot(plot));
+            const next =
+                this._plots.find((plot, i) => i >= index && !this._isClosingPlot(plot)) ??
+                this._plots
+                    .slice(0, index)
+                    .reverse()
+                    .find((plot) => !this._isClosingPlot(plot));
             this._onDidSelectPlot.fire(next?.id ?? '');
         }
         this._onDidRemovePlot.fire(removedPlot);
@@ -863,9 +874,11 @@ export class PositronPlotsService implements IPositronPlotsService, vscode.Dispo
             return false;
         }
         const state = this._sessionManager?.getSession(plot.metadata.session_id)?.state;
-        return state === RuntimeState.Restarting ||
+        return (
+            state === RuntimeState.Restarting ||
             state === RuntimeState.Exiting ||
-            state === RuntimeState.Exited;
+            state === RuntimeState.Exited
+        );
     }
 
     /**
@@ -1034,8 +1047,8 @@ export class PositronPlotsService implements IPositronPlotsService, vscode.Dispo
         try {
             const uri =
                 plot instanceof PlotClientInstance
-                    ? await saveDynamicPlot(plot)
-                    : await savePlotImage(
+                    ? await this.plotExport.saveDynamic(plot)
+                    : await this.plotExport.saveImage(
                           data!,
                           `plot-${plot.id}`,
                           plot.metadata.suggested_file_name,
@@ -1732,7 +1745,8 @@ export class PositronPlotsService implements IPositronPlotsService, vscode.Dispo
         }
 
         const code = this._recentExecutions.get(message.parent_id) ?? '';
-        const data = message.data as { pre_render?: any } | undefined;
+        const data = message.data as
+            Pick<PlotClientMetadata, 'pre_render' | 'execution_id' | 'name' | 'kind'> | undefined;
 
         const storedMetadata = this._getStoredPlotMetadata(
             session.sessionId,
@@ -1747,7 +1761,9 @@ export class PositronPlotsService implements IPositronPlotsService, vscode.Dispo
                   session_id: session.sessionId,
                   language: session.runtimeMetadata.languageId,
                   pre_render: data?.pre_render ?? storedMetadata.pre_render,
-                  execution_id: (message.data as any)?.execution_id ?? storedMetadata.execution_id,
+                  name: data?.name ?? storedMetadata.name,
+                  kind: data?.kind ?? storedMetadata.kind,
+                  execution_id: data?.execution_id ?? storedMetadata.execution_id,
                   code: code || storedMetadata.code || '',
                   code_is_truncated: code ? false : storedMetadata.code_is_truncated,
               }
@@ -1759,7 +1775,9 @@ export class PositronPlotsService implements IPositronPlotsService, vscode.Dispo
                   pre_render: data?.pre_render,
                   zoom_level: ZoomLevel.Fit,
                   language: session.runtimeMetadata.languageId,
-                  execution_id: (message.data as any)?.execution_id,
+                  name: data?.name,
+                  kind: data?.kind,
+                  execution_id: data?.execution_id,
               };
 
         metadata.origin ??= this._originForExecution(session, message.parent_id);

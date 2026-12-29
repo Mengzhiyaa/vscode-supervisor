@@ -540,8 +540,10 @@
     {/if}
     {#if $explorerState.error && !closedReason}
         <div
-            class="data-explorer-error-banner"
-            class:warning={$explorerState.error.severity === 'warning'}
+            class={[
+                'data-explorer-error-banner',
+                { warning: $explorerState.error.severity === 'warning' },
+            ]}
             role="alert"
             aria-live="assertive"
             data-operation={$explorerState.error.operation}

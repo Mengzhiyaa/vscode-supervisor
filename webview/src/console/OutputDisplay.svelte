@@ -119,7 +119,7 @@
                     <pre class="stderr">{output.content}</pre>
                 {/if}
             {:else if output.type === 'error'}
-                {@const err = formatError(output.content)}
+                {const err = $derived(formatError(output.content))}
                 <div class="error-block">
                     <div class="error-header">
                         <span class="error-name">{err.name}</span>

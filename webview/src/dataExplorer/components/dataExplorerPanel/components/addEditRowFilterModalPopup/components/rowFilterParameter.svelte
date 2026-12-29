@@ -45,7 +45,7 @@
 </script>
 
 <div class="row-filter-parameter-container">
-    <div class="row-filter-parameter-input" class:focused>
+    <div class={['row-filter-parameter-input', { focused }]}>
         <input
             bind:this={inputRef}
             class="text-input"

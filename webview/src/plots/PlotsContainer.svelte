@@ -11,6 +11,7 @@
      */
 
     import type { MessageConnection } from 'vscode-jsonrpc/browser';
+    import ViewEmptyState from '../shared/ViewEmptyState.svelte';
     import DynamicPlotInstance from './DynamicPlotInstance.svelte';
     import StaticPlotInstance from './StaticPlotInstance.svelte';
     import WebviewPlotInstance from './WebviewPlotInstance.svelte';
@@ -60,7 +61,6 @@
         onfocusPrevious?: (plotId: string) => void;
         onfocusNext?: (plotId: string) => void;
         oncontainerKeydown?: (event: KeyboardEvent) => void;
-        onhistoryWheel?: (event: WheelEvent) => void;
         onnavigateToSource?: (payload: { sessionId: string; executionId?: string }) => void;
         onopenOriginFile?: () => void;
         onclaimHtmlPlot?: (payload: { plotId: string }) => void;
@@ -95,7 +95,6 @@
         onfocusPrevious,
         onfocusNext,
         oncontainerKeydown,
-        onhistoryWheel,
         onnavigateToSource,
         onopenOriginFile,
         onclaimHtmlPlot,
@@ -157,9 +156,14 @@
     bind:clientHeight={containerHeight}
     style:--plot-info-header-height="{PlotInfoHeaderPx}px"
     style:--plot-history-size="{HistoryPx}px"
-    class="plots-container dark-filter-{darkFilterMode}"
-    class:history-bottom={historyBottom}
-    class:history-right={!historyBottom}
+    class={[
+        'plots-container',
+        `dark-filter-${darkFilterMode}`,
+        {
+            'history-bottom': historyBottom,
+            'history-right': !historyBottom,
+        },
+    ]}
     tabindex="0"
     role="region"
     aria-label="Plot viewer"
@@ -206,7 +210,7 @@
         <div class="selected-plot" bind:this={plotViewportElement}>
             {#key selectedPlot?.id}
                 {#if plots.length === 0}
-                    <div class="plot-placeholder"></div>
+                    <ViewEmptyState pane="plots" />
                 {:else if selectedPlot?.kind === 'html' && selectedPlot.htmlUri}
                     <WebviewPlotInstance
                         plotId={selectedPlot.id}
@@ -253,7 +257,6 @@
             class="plot-history-scroller"
             role="group"
             aria-label="Plot history"
-            onwheel={onhistoryWheel}
         >
             <div class="plot-history">
                 {#each plots as plot (plot.id)}
@@ -423,14 +426,6 @@
         min-width: 0;
         min-height: 0;
         overflow: hidden;
-    }
-
-    .plot-placeholder {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        height: 100%;
     }
 
     .screen-reader-status {

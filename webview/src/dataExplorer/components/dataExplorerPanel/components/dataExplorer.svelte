@@ -8,6 +8,7 @@
     import { getDataExplorerContext } from '../../../positronDataExplorerContext';
     import VerticalSplitter from '../../splitters/verticalSplitter.svelte';
     import SummaryRowActionBar from './summaryRowActionBar/summaryRowActionBar.svelte';
+    import NoSearchResults from './NoSearchResults.svelte';
     import SummaryProfilesNotice from '../../summaryProfilesNotice.svelte';
     import { PositronDataGrid } from '../../../../dataGrid';
     import { PositronDataExplorerLayout } from '../../../types';
@@ -193,9 +194,13 @@
 </script>
 
 <div
-    class="data-explorer"
-    class:summary-on-left={layout === PositronDataExplorerLayout.SummaryOnLeft}
-    class:summary-on-right={layout === PositronDataExplorerLayout.SummaryOnRight}
+    class={[
+        'data-explorer',
+        {
+            'summary-on-left': layout === PositronDataExplorerLayout.SummaryOnLeft,
+            'summary-on-right': layout === PositronDataExplorerLayout.SummaryOnRight,
+        },
+    ]}
     bind:this={dataExplorerRef}
     bind:clientWidth={width}
 >
@@ -205,8 +210,7 @@
     <div class="cell-value-exemplar" bind:this={cellValueExemplarRef}></div>
 
     <div
-        class="left-column"
-        class:animate-width={animateColumnsWidth}
+        class={['left-column', { 'animate-width': animateColumnsWidth }]}
         style:width={getColumnWidth('left')}
         ontransitionend={handleColumnTransitionEnd}
     >
@@ -230,6 +234,7 @@
                     onFocusChange={notifyFocusChanged}
                     gridRole="table"
                 />
+                <NoSearchResults />
             {/if}
         </div>
     </div>
@@ -260,8 +265,7 @@
     {/if}
 
     <div
-        class="right-column"
-        class:animate-width={animateColumnsWidth}
+        class={['right-column', { 'animate-width': animateColumnsWidth }]}
         style:width={getColumnWidth('right')}
         ontransitionend={handleColumnTransitionEnd}
     >
@@ -277,6 +281,7 @@
                         onFocusChange={notifyFocusChanged}
                         gridRole="table"
                     />
+                    <NoSearchResults />
                 {/if}
             {:else}
                 {#if tableSchemaDataGridInstance}

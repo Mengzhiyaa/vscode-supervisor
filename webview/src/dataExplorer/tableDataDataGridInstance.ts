@@ -420,7 +420,9 @@ export class TableDataDataGridInstance extends DataGridInstance {
         }
 
         const filters = get(this._stores.state).backendState?.row_filters ?? [];
-        const validSearch = !filters.some((f) => f.filter_type === RowFilterType.GlobalSearch && f.is_valid === false);
+        const validSearch = !filters.some(
+            (f) => f.filter_type === RowFilterType.GlobalSearch && f.is_valid === false,
+        );
         this._tableDataCache.applyDataUpdate({
             searchTerm: validSearch ? globalSearch(filters)?.term : undefined,
             searchMatches: params.searchMatches,

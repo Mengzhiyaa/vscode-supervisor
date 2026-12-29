@@ -10,6 +10,7 @@
 
     import { getRpcConnection } from '$lib/rpc/client';
     import ActionBar from './ActionBar.svelte';
+    import PlotExportDialog from './PlotExportDialog.svelte';
     import PlotLocator from './PlotLocator.svelte';
     import type { LocatePointRequest } from '../../../src/rpc/webview/plots';
     import PlotsContainer, { PlotInfoHeaderPx, HistoryPx } from './PlotsContainer.svelte';
@@ -24,8 +25,7 @@
     import CustomSizeDialog from './CustomSizeDialog.svelte';
 
     let copyError = $state('');
-    let pendingCopy = $state<string | undefined>();
-    let copyRequest = 0;
+    let exportMode = $state<'save' | 'copy'>();
 
     interface Plot {
         id: string;
@@ -332,8 +332,7 @@
             selectionClearedByHost = false;
         }
         if (nextPlotId !== selectedPlotId) {
-            copyRequest++;
-            pendingCopy = undefined;
+            exportMode = undefined;
             copyError = '';
         }
         selectedPlotId = nextPlotId;
@@ -866,29 +865,42 @@
             },
         );
 
-        const locate = connection.onRequest<LocatePointRequest.Point | null, void>('plots/locatePoint', (
-            request: LocatePointRequest.Params, token: import('vscode-jsonrpc/browser').CancellationToken,
-        ) => {
-            locator?.finish(null);
-            if (isGalleryEditor || token.isCancellationRequested ||
-                !/^data:image\//i.test(request.imageUri)) return null;
-            const group = JSON.stringify([request.sessionId, request.plotId,
-                request.executionId, request.width, request.height]);
-            if (group !== markerGroup) markers = [];
-            markerGroup = group;
-            return new Promise<LocatePointRequest.Point | null>((resolve) => {
-                const finish = (point: LocatePointRequest.Point | null) => {
-                    if (locator?.finish !== finish) return;
-                    listener.dispose();
-                    locator = undefined;
-                    if (point) markers.push(point);
-                    else markers = [];
-                    resolve(point);
-                };
-                const listener = token.onCancellationRequested(() => finish(null));
-                locator = { request, finish };
-            });
-        });
+        const locate = connection.onRequest<LocatePointRequest.Point | null, void>(
+            'plots/locatePoint',
+            (
+                request: LocatePointRequest.Params,
+                token: import('vscode-jsonrpc/browser').CancellationToken,
+            ) => {
+                locator?.finish(null);
+                if (
+                    isGalleryEditor ||
+                    token.isCancellationRequested ||
+                    !/^data:image\//i.test(request.imageUri)
+                )
+                    return null;
+                const group = JSON.stringify([
+                    request.sessionId,
+                    request.plotId,
+                    request.executionId,
+                    request.width,
+                    request.height,
+                ]);
+                if (group !== markerGroup) markers = [];
+                markerGroup = group;
+                return new Promise<LocatePointRequest.Point | null>((resolve) => {
+                    const finish = (point: LocatePointRequest.Point | null) => {
+                        if (locator?.finish !== finish) return;
+                        listener.dispose();
+                        locator = undefined;
+                        if (point) markers.push(point);
+                        else markers = [];
+                        resolve(point);
+                    };
+                    const listener = token.onCancellationRequested(() => finish(null));
+                    locator = { request, finish };
+                });
+            },
+        );
         connection.sendNotification('plots/ready');
 
         // Listen for history policy changes
@@ -1021,6 +1033,10 @@
     // Plot actions
     async function handleSave() {
         if (!connection || !selectedPlotId) return;
+        if (selectedPlot?.kind === 'dynamic') {
+            exportMode = 'save';
+            return;
+        }
         if (selectedPlot?.kind === 'html') {
             console.warn('Save not supported for HTML plots');
             return;
@@ -1083,44 +1099,7 @@
         }
     }
 
-    async function handleCopyCustom() {
-        if (!connection || !selectedPlotId || selectedPlot?.kind !== 'dynamic') return;
-        const request = ++copyRequest;
-        copyError = '';
-        pendingCopy = undefined;
-        try {
-            const data = await connection.sendRequest<string | null>(
-                'plots/renderForCopy', { plotId: selectedPlotId },
-            );
-            if (request !== copyRequest || !data) return;
-            // A native picker can leave the webview without clipboard focus.
-            // Keep this exact render for an explicit retry after focus returns.
-            pendingCopy = data;
-            await copyPendingImage();
-        } catch (error) {
-            if (request === copyRequest) copyError = String(error);
-        }
-    }
-
-    async function copyPendingImage() {
-        const data = pendingCopy;
-        if (!data) return;
-        try {
-            await copyImageToClipboard(data);
-            if (pendingCopy === data) {
-                pendingCopy = undefined;
-                copyError = '';
-            }
-        } catch {
-            if (pendingCopy === data) {
-                copyError = localize('plots.copyUnavailable', 'Image could not be copied. Use Save Plot to export it.');
-            }
-        }
-    }
-
     async function handleCopy() {
-        copyRequest++;
-        pendingCopy = undefined;
         if (!selectedPlotId) return;
         if (selectedPlot?.kind === 'html') {
             console.warn('Copy not supported for HTML plots');
@@ -1455,17 +1434,6 @@
         }
     }
 
-    // Wheel handler for horizontal scrolling in history
-    function handleHistoryWheel(event: WheelEvent) {
-        if (!historyBottom) return;
-        if (event.deltaY !== 0) {
-            event.preventDefault();
-            const scroller = event.currentTarget as HTMLElement;
-            scroller.scrollLeft += event.deltaY;
-        }
-        void loadOlderPlotsPageIfNeeded();
-    }
-
     function scrollSelectedThumbnailIntoView(options?: { behavior?: ScrollBehavior }) {
         const scroller = historyScrollerElement;
         if (!scroller || !showHistory) {
@@ -1561,8 +1529,25 @@
             void loadOlderPlotsPageIfNeeded();
         };
 
+        const horizontal = historyBottom;
+        const onWheel = (event: WheelEvent) => {
+            if (event.ctrlKey || event.defaultPrevented) return;
+            event.stopPropagation();
+            if (!horizontal || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+            // Only the bottom filmstrip translates a vertical wheel to horizontal movement.
+            const unit =
+                event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+                    ? scroller.clientWidth
+                    : event.deltaMode === WheelEvent.DOM_DELTA_LINE
+                      ? 16
+                      : 1;
+            event.preventDefault();
+            scroller.scrollLeft += event.deltaY * unit;
+        };
         scroller.addEventListener('scroll', onScroll, { passive: true });
+        scroller.addEventListener('wheel', onWheel, { passive: !horizontal });
         return () => {
+            scroller.removeEventListener('wheel', onWheel);
             scroller.removeEventListener('scroll', onScroll);
         };
     });
@@ -1597,19 +1582,24 @@
 
 <svelte:window onkeydowncapture={handleWindowKeyDown} />
 
+{#if exportMode && selectedPlotId && !locator}
+    <PlotExportDialog
+        plotId={selectedPlotId}
+        mode={exportMode}
+        onclose={() => (exportMode = undefined)}
+    />
+{/if}
+
 {#if locator}
     {#key locator}
         <PlotLocator request={locator.request} finish={locator.finish} {markers} />
     {/key}
 {/if}
 
-<div class="positron-plots-container" class:galleryEditor={isGalleryEditor}>
+<div class={['positron-plots-container', { galleryEditor: isGalleryEditor }]}>
     {#if copyError}
         <div role="alert" class="copy-error">
             {copyError}
-            {#if pendingCopy}
-                <button onclick={copyPendingImage}>{localize('plots.retryCopy', 'Retry copy')}</button>
-            {/if}
         </div>
     {/if}
     <ActionBar
@@ -1644,7 +1634,7 @@
         onNext={handleNext}
         onSave={handleSave}
         onCopy={handleCopy}
-        onCopyCustom={handleCopyCustom}
+        onCopyCustom={() => (exportMode = 'copy')}
         onZoomChange={handleZoomChange}
         onDarkFilterChange={handleDarkFilterChange}
         onOpenDarkFilterSettings={handleOpenDarkFilterSettings}
@@ -1683,7 +1673,6 @@
         onfocusPrevious={handleFocusPrevious}
         onfocusNext={handleFocusNext}
         oncontainerKeydown={handleContainerKeydown}
-        onhistoryWheel={handleHistoryWheel}
         onnavigateToSource={handleNavigateToPlotSource}
         onopenOriginFile={handleOpenOriginFile}
         onclaimHtmlPlot={handleClaimHtmlPlot}

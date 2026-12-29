@@ -35,8 +35,11 @@
     />
 {:else}
     <span
-        class="icon language-icon file-icon {languageId}-lang-file-icon"
-        class:seti-icon-theme-active={setiIconThemeActive}
+        class={[
+            'icon language-icon file-icon',
+            `${languageId}-lang-file-icon`,
+            { 'seti-icon-theme-active': setiIconThemeActive },
+        ]}
         aria-hidden="true"
     >
         <span class="codicon codicon-terminal"></span>

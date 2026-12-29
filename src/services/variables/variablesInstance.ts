@@ -150,7 +150,8 @@ export class PositronVariablesInstance implements IPositronVariablesInstance {
     private _refreshId = 0;
     private _dataRevision = 0;
     private readonly _childLoads = new WeakMap<VariableItem, object>();
-    private _clientHandlerRegistered = false;
+    private _clientManager?: RuntimeClientManager;
+    private _clientRegistration?: vscode.Disposable;
     private _warnedMissingClient = false;
     private readonly _disposables: vscode.Disposable[] = [];
     private _runtimeDisposables: vscode.Disposable[] = [];
@@ -595,7 +596,9 @@ export class PositronVariablesInstance implements IPositronVariablesInstance {
     private _disposeRuntimeDisposables(): void {
         this._runtimeDisposables.forEach((d) => d.dispose());
         this._runtimeDisposables = [];
-        this._clientHandlerRegistered = false;
+        this._clientRegistration?.dispose();
+        this._clientRegistration = undefined;
+        this._clientManager = undefined;
     }
 
     private _disposeClientDisposables(): void {
@@ -607,21 +610,20 @@ export class PositronVariablesInstance implements IPositronVariablesInstance {
     }
 
     private _attachToClientManager(manager: RuntimeClientManager, reason: string): void {
-        if (!this._clientHandlerRegistered) {
-            this._outputChannel.debug(
-                `[VariablesInstance] Registering variables client handler for session ${this._session.sessionId} (${reason})`,
-            );
-            this._runtimeDisposables.push(
-                manager.registerClientHandler({
-                    clientType: RuntimeClientType.Variables,
-                    callback: (client, _params) => {
-                        this._handleVariablesClient(client);
-                        return true;
-                    },
-                }),
-            );
-            this._clientHandlerRegistered = true;
-        }
+        if (this._clientManager === manager) return;
+        this._clientRegistration?.dispose();
+        if (this._variablesClient) this.detachFromSession();
+        this._clientManager = manager;
+        this._outputChannel.debug(
+            `[VariablesInstance] Registering variables client handler for session ${this._session.sessionId} (${reason})`,
+        );
+        this._clientRegistration = manager.registerClientHandler({
+            clientType: RuntimeClientType.Variables,
+            callback: (client) => {
+                this._handleVariablesClient(client);
+                return true;
+            },
+        });
 
         const existingClientId = manager.variablesClientId;
         if (existingClientId) {

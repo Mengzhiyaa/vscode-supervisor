@@ -9,6 +9,8 @@
     import { copyImageToClipboard } from '$lib/imageClipboard';
     import { getRpcConnection, setVsCodeState } from '$lib/rpc/client';
     import type { MessageConnection } from 'vscode-jsonrpc/browser';
+    import { toContextMenuEntries, type PlotMenuAction } from '../plots/plotMenuActions';
+    import PlotExportDialog from '../plots/PlotExportDialog.svelte';
     import PanZoomImage from '../plots/PanZoomImage.svelte';
     import { ZoomLevel, PlotClientState } from '../plots/types';
     import DynamicActionBar from '../shared/DynamicActionBar.svelte';
@@ -35,6 +37,8 @@
     type EditorZoomLevel = (typeof ZOOM_LEVELS)[number]['value'];
 
     // State
+    let plotId = $state<string>();
+    let exportMode = $state<'save' | 'copy'>();
     let renderVersion = 0;
     let renderState = $state<string>(PlotClientState.Unrendered);
     let renderEstimateMs = $state(0);
@@ -46,6 +50,7 @@
     let statusError = $state(false);
     let zoom = $state<EditorZoomLevel>(ZoomLevel.Fit);
     let sizingPolicies = $state<SizingPolicyInfo[]>([]);
+    const dynamic = $derived(contentKind === 'image' && !!plotId && sizingPolicies.length > 0);
     let selectedSizingPolicyId = $state('');
     let selectingSizingPolicy = $state(false);
     let lastRenderKey = '';
@@ -124,8 +129,24 @@
     }
 
     function handleSave() {
-        connection?.sendNotification('plotEditor/save');
+        if (dynamic) exportMode = 'save';
+        else connection?.sendNotification('plotEditor/save');
     }
+
+    const copyMenu: PlotMenuAction[] = [
+        {
+            id: 'copy',
+            label: localize('plots.copyPlot', 'Copy plot to clipboard'),
+            onSelected: handleCopy,
+        },
+        {
+            id: 'custom',
+            label: localize('plots.copyCustom', 'Copy plot at custom size'),
+            onSelected: () => {
+                exportMode = 'copy';
+            },
+        },
+    ];
 
     function handleCopy() {
         if (contentKind === 'html') {
@@ -258,6 +279,8 @@
                     ) {
                         zoom = params.zoomLevel as EditorZoomLevel;
                     }
+                    if (plotId !== params.plotId) exportMode = undefined;
+                    plotId = params.plotId;
                     contentKind = params.kind;
                     sizingPolicies = (params.sizingPolicies ?? []).map((policy) => ({
                         ...policy,
@@ -360,13 +383,29 @@
 {/snippet}
 
 {#snippet copySnippet()}
-    <ActionBarButton
-        icon="copy"
-        ariaLabel="Copy plot to clipboard"
-        tooltip="Copy plot to clipboard"
-        onclick={handleCopy}
-    />
+    {#if dynamic}
+        <ActionBarMenuButton
+            icon="copy"
+            dropdownIndicator="enabled-split"
+            ariaLabel={localize('plots.copyPlot', 'Copy plot to clipboard')}
+            tooltip={localize('plots.copyPlot', 'Copy plot to clipboard')}
+            dropdownTooltip={localize('plots.copyCustom', 'Copy plot at custom size')}
+            dropdownAriaLabel={localize('plots.copyCustom', 'Copy plot at custom size')}
+            actions={() => copyMenu}
+        />
+    {:else}
+        <ActionBarButton
+            icon="copy"
+            ariaLabel={copyMenu[0].label}
+            tooltip={copyMenu[0].label}
+            onclick={handleCopy}
+        />
+    {/if}
 {/snippet}
+
+{#if exportMode && plotId}
+    <PlotExportDialog {plotId} mode={exportMode} onclose={() => (exportMode = undefined)} />
+{/if}
 
 <DynamicActionBar
     leftActions={[
@@ -403,17 +442,26 @@
             },
         },
         {
-            fixedWidth: 24,
+            fixedWidth: dynamic ? 40 : 24,
             separator: false,
             component: copySnippet,
-            overflowMenuItem: {
-                label:
-                    contentKind === 'html'
-                        ? localize('plotEditor.copyHtml', 'Copy plot HTML')
-                        : localize('plots.copyPlot', 'Copy plot to clipboard'),
-                icon: 'copy',
-                onSelected: handleCopy,
-            },
+            overflowSubmenu: dynamic
+                ? {
+                      label: copyMenu[0].label,
+                      icon: 'copy',
+                      entries: toContextMenuEntries(copyMenu),
+                  }
+                : undefined,
+            overflowMenuItem: dynamic
+                ? undefined
+                : {
+                      label:
+                          contentKind === 'html'
+                              ? localize('plotEditor.copyHtml', 'Copy plot HTML')
+                              : localize('plots.copyPlot', 'Copy plot to clipboard'),
+                      icon: 'copy',
+                      onSelected: handleCopy,
+                  },
         },
         ...(contentKind === 'html'
             ? [
@@ -468,7 +516,11 @@
         />
     {/if}
     {#if statusMessage}
-        <div class:status-error={statusError} class="plot-status" role="status" aria-live="polite">
+        <div
+            class={['plot-status', { 'status-error': statusError }]}
+            role="status"
+            aria-live="polite"
+        >
             {statusMessage}
         </div>
     {/if}

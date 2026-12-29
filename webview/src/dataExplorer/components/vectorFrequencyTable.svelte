@@ -98,9 +98,7 @@
 
         {#each bars as bar, i (i)}
             <rect
-                class="count"
-                class:count-hover={hoveredIndex === i}
-                class:other={bar.other}
+                class={['count', { 'count-hover': hoveredIndex === i, other: bar.other }]}
                 x={bar.x}
                 y={bar.y}
                 width={bar.width}

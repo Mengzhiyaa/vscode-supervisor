@@ -54,7 +54,7 @@ export class PositronPackagesService implements IPositronPackagesService {
     private readonly _vulnerabilityLookup: PackageVulnerabilityLookup;
 
     private _activeInstance: PositronPackagesInstance | undefined;
-    private _selectedPackage: string | undefined;
+    private _selectedPackages: string[] = [];
     private _itemSize: PackagesItemSize = 'card';
     private _initialized = false;
     private _activeBusy = false;
@@ -125,7 +125,11 @@ export class PositronPackagesService implements IPositronPackagesService {
     }
 
     get selectedPackage(): string | undefined {
-        return this._selectedPackage;
+        return this._selectedPackages.length === 1 ? this._selectedPackages[0] : undefined;
+    }
+
+    get selectedPackages(): readonly string[] {
+        return this._selectedPackages;
     }
 
     get itemSize(): PackagesItemSize {
@@ -208,11 +212,15 @@ export class PositronPackagesService implements IPositronPackagesService {
     }
 
     setSelectedPackage(packageName: string | undefined): void {
-        this._selectedPackage = packageName || undefined;
+        this.setSelectedPackages(packageName ? [packageName] : []);
+    }
+
+    setSelectedPackages(names: readonly string[]): void {
+        this._selectedPackages = [...new Set(names)];
         void vscode.commands.executeCommand(
             'setContext',
             ContextKeys.packagesSelectedPackage,
-            this._selectedPackage ?? '',
+            this.selectedPackage ?? '',
         );
     }
 
@@ -413,11 +421,14 @@ export class PositronPackagesService implements IPositronPackagesService {
                 instance.onDidChangeUpdateAllState(updateBusy),
                 instance.onDidChangeUninstallState(updateBusy),
                 instance.onDidRefreshPackagesInstance((packages) => {
-                    if (
-                        this._selectedPackage &&
-                        !packages.some((pkg) => pkg.name === this._selectedPackage)
-                    ) {
-                        this.setSelectedPackage(undefined);
+                    if (this._selectedPackages.length) {
+                        const selected = new Set(
+                            this._selectedPackages.map((name) => name.toLowerCase()),
+                        );
+                        const remaining = packages.filter((pkg) =>
+                            selected.delete(pkg.name.toLowerCase()),
+                        );
+                        this.setSelectedPackages(remaining.map((pkg) => pkg.name));
                     }
                 }),
             );
@@ -490,7 +501,7 @@ export class PositronPackagesService implements IPositronPackagesService {
         void vscode.commands.executeCommand(
             'setContext',
             ContextKeys.packagesSelectedPackage,
-            this._selectedPackage ?? '',
+            this.selectedPackage ?? '',
         );
         void vscode.commands.executeCommand(
             'setContext',

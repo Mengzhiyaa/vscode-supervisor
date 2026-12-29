@@ -346,16 +346,20 @@
                     fixedWidth: isDynamicPlot ? plotIconButtonWidth + 16 : plotIconButtonWidth,
                     separator: enableZoomPlot,
                     component: copySnippet,
-                    overflowSubmenu: isDynamicPlot ? {
-                        label: copyPlotToClipboard,
-                        icon: 'copy',
-                        entries: toContextMenuEntries(copyMenu),
-                    } : undefined,
-                    overflowMenuItem: isDynamicPlot ? undefined : {
-                        label: copyPlotToClipboard,
-                        icon: 'copy',
-                        onSelected: handleCopy,
-                    },
+                    overflowSubmenu: isDynamicPlot
+                        ? {
+                              label: copyPlotToClipboard,
+                              icon: 'copy',
+                              entries: toContextMenuEntries(copyMenu),
+                          }
+                        : undefined,
+                    overflowMenuItem: isDynamicPlot
+                        ? undefined
+                        : {
+                              label: copyPlotToClipboard,
+                              icon: 'copy',
+                              onSelected: handleCopy,
+                          },
                 });
             }
             if (enableZoomPlot) {

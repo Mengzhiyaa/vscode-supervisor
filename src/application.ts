@@ -13,6 +13,7 @@ import type {
 import { registerFrameworkLogChannel } from './logging/frameworkLogger';
 import { RedactingLogOutputChannel } from './logging/logSinks';
 import {
+    RuntimeState,
     type ILanguageContributionServices,
     type ILanguageCapabilityRegistry,
     type ILanguageCapabilitySnapshot,
@@ -55,6 +56,7 @@ import { PositronPackagesService } from './services/packages';
 import { PositronPlotsService } from './runtime/positronPlotsService';
 import { RichOutputRouter } from './runtime/richOutputRouter';
 import { migrateLegacyPlotsConfiguration } from './runtime/plotsConfiguration';
+import { DocumentSessionStatus } from './services/runtimeSessions/documentSessionStatus';
 import { RuntimeSessionsTreeProvider } from './services/runtimeSessions/runtimeSessionsTreeProvider';
 import {
     DataScienceSurfaceLifecycle,
@@ -101,14 +103,14 @@ import {
 import { ensureBinaries } from './binaryManager';
 import {
     buildRuntimeQuickPickItems,
+    compareRuntimeLanguages,
     type RuntimeQuickPickCandidate,
     type RuntimeQuickPickItem,
 } from './runtime/runtimeQuickPick';
 import { LanguageCapabilityRegistry } from './languageRegistry/languageCapabilityRegistry';
 import { PassiveLanguageAssetCatalog } from './languageRegistry/passiveLanguageAssetCatalog';
 
-interface SessionQuickLaunchPickItem extends vscode.QuickPickItem {
-    installation?: unknown;
+interface SessionQuickLaunchPickItem extends RuntimeQuickPickItem {
     action?: 'startAnother' | 'switchSession';
     sessionId?: string;
 }
@@ -214,6 +216,7 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
     private readonly _plotsService: PositronPlotsService;
     private readonly _packagesService: PositronPackagesService;
     private readonly _richOutputRouter: RichOutputRouter;
+    private readonly _documentSessionStatus: DocumentSessionStatus;
     private readonly _runtimeSessionsTreeProvider: RuntimeSessionsTreeProvider;
     private readonly _surfaceLifecycle: SurfaceLifecycleService;
     private readonly _dataScienceSurfaceLifecycle: DataScienceSurfaceLifecycle;
@@ -379,6 +382,8 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
         );
         this._disposables.push(this._richOutputRouter);
 
+        this._documentSessionStatus = new DocumentSessionStatus(this._sessionManager);
+        this._disposables.push(this._documentSessionStatus);
         this._runtimeSessionsTreeProvider = new RuntimeSessionsTreeProvider(
             this._sessionManager,
             this._richOutputRouter,
@@ -470,6 +475,9 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
             this._outputChannel,
             this._context.globalState,
             this._context.secrets,
+            vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders?.length
+                ? this._context.workspaceState
+                : undefined,
         );
         this._connectionsTreeProvider = new ConnectionsTreeProvider(
             this._connectionsService,
@@ -529,7 +537,9 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
         );
         this._disposables.push(
             this._webviewManager,
-            setPlotLocator((request) => this._webviewManager.plotsProvider?.locatePlotPoint(request)),
+            setPlotLocator((request) =>
+                this._webviewManager.plotsProvider?.locatePlotPoint(request),
+            ),
         );
         this._disposables.push(
             this._languageAssetCatalog.onDidChangeSnapshot(() => {
@@ -786,9 +796,11 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
                         capability.controller,
                         capability.languageIds,
                     ),
+                    this._documentSessionStatus.watchController(capability.controller),
                 );
             }
             if (snapshot.runtimeProvider) {
+                disposables.push(this._documentSessionStatus.watchLanguage());
                 queueMicrotask(() => this._reconcileLanguageDiscovery(snapshot));
             }
             if (snapshot.binaryProvider) {
@@ -1002,13 +1014,19 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
         return provider;
     }
 
-    private _buildRuntimeQuickPickItems(): RuntimeQuickPickItem[] {
-        const activeRuntime = this._sessionManager.activeSession?.runtimeMetadata;
+    private _buildRuntimeQuickPickCandidates(): RuntimeQuickPickCandidate[] {
+        const session = this._sessionManager.activeSession;
+        const activeRuntime =
+            session?.state === RuntimeState.Exited ? undefined : session?.runtimeMetadata;
+        const remote = vscode.workspace.workspaceFolders?.find(
+            (folder) => folder.uri.scheme === 'vscode-remote',
+        )?.uri;
         const runtimes = this._runtimeManager.runtimes;
         const candidates: RuntimeQuickPickCandidate[] = [];
 
         for (const languageId of this._runtimeManager.getSupportedLanguageIds()) {
             const provider = this._requireRuntimeProvider(languageId);
+            const affiliated = this._runtimeStartupService.getAffiliatedRuntimeMetadata(languageId);
             const preferredRuntime = this._runtimeStartupService.getPreferredRuntime(languageId);
             const runtimeMetadataByPath = new Map(
                 runtimes
@@ -1019,11 +1037,39 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
             for (const installation of this._runtimeManager.getInstallations(languageId)) {
                 const runtimePath = provider.getRuntimePath(installation);
                 const metadata = runtimeMetadataByPath.get(runtimePath);
+                const info = provider.getRuntimePickerInfo?.(installation);
+                if (info?.hidden) continue;
+                const active =
+                    languageId === activeRuntime?.languageId &&
+                    runtimePath === activeRuntime.runtimePath;
+                const file = vscode.Uri.file(runtimePath);
+                const project = vscode.workspace.getWorkspaceFolder(
+                    remote
+                        ? file.with({ scheme: remote.scheme, authority: remote.authority })
+                        : file,
+                );
+                const reason = active
+                    ? vscode.l10n.t('Active session')
+                    : metadata?.workspacePinned
+                      ? vscode.l10n.t('Pinned in this workspace')
+                      : affiliated?.runtimePath === runtimePath
+                        ? vscode.l10n.t('Workspace interpreter')
+                        : (info?.recommendationReason ??
+                          (project ? vscode.l10n.t('Project environment') : undefined));
                 candidates.push({
+                    description: info?.description,
+                    group:
+                        info?.group ??
+                        (project ? vscode.l10n.t('Project environments') : undefined),
+                    unsupported: info?.unsupported,
+                    reason,
                     languageId,
                     languageName: provider.languageName,
                     languageVersion: metadata?.languageVersion,
-                    runtimeName: metadata?.runtimeName ?? provider.formatRuntimeName(installation),
+                    runtimeName:
+                        info?.label ??
+                        metadata?.runtimeName ??
+                        provider.formatRuntimeName(installation),
                     runtimePath,
                     runtimeSource: this._toRuntimeSourceLabel(
                         metadata?.runtimeSource ?? provider.getRuntimeSource(installation),
@@ -1031,48 +1077,103 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
                     iconPath: provider.getRuntimeIconPath?.(installation),
                     installation,
                     preferred:
-                        metadata?.runtimeId === preferredRuntime?.runtimeId ||
-                        runtimePath === preferredRuntime?.runtimePath,
-                    active:
-                        languageId === activeRuntime?.languageId &&
-                        runtimePath === activeRuntime.runtimePath,
+                        !!preferredRuntime &&
+                        (metadata?.runtimeId === preferredRuntime.runtimeId ||
+                            runtimePath === preferredRuntime.runtimePath),
+                    active,
                 });
             }
         }
 
-        return buildRuntimeQuickPickItems(candidates);
+        return candidates;
     }
 
     private async _pickRuntimeFromCache(): Promise<RuntimeQuickPickItem | undefined> {
         const quickPick = vscode.window.createQuickPick<RuntimeQuickPickItem>();
-        quickPick.title = 'Start New Interpreter Session';
         quickPick.canSelectMany = false;
+        quickPick.matchOnDescription = true;
+        quickPick.matchOnDetail = true;
+        let languageFilter: string | undefined;
+        const filters = new Map<vscode.QuickInputButton, string>();
 
         const rebuildItems = () => {
-            const activeKey = quickPick.activeItems[0]
-                ? `${quickPick.activeItems[0].languageId}:${quickPick.activeItems[0].runtimePath}`
-                : undefined;
-            quickPick.items = this._buildRuntimeQuickPickItems();
-            const activeItem = activeKey
-                ? quickPick.items.find(
-                      (item) => `${item.languageId}:${item.runtimePath}` === activeKey,
-                  )
-                : quickPick.items.find((item) => item.picked);
+            const active = quickPick.activeItems[0];
+            const configured = vscode.workspace
+                .getConfiguration('interpreters')
+                .get<unknown>('languageOrder');
+            const order = Array.isArray(configured)
+                ? [...new Set(configured.filter((id): id is string => typeof id === 'string'))]
+                : [];
+            const candidates = this._buildRuntimeQuickPickCandidates();
+            const languages = new Map<string, RuntimeQuickPickCandidate>();
+            for (const candidate of candidates) {
+                if (!languages.has(candidate.languageId))
+                    languages.set(candidate.languageId, candidate);
+            }
+
+            filters.clear();
+            if (languages.size > 1) {
+                const sorted = [...languages.values()].sort((a, b) =>
+                    compareRuntimeLanguages(a, b, order),
+                );
+                for (const language of sorted) {
+                    filters.set(
+                        {
+                            iconPath: language.iconPath ?? new vscode.ThemeIcon('filter'),
+                            tooltip: vscode.l10n.t(
+                                'Toggle {0} interpreters',
+                                language.languageName,
+                            ),
+                        },
+                        language.languageId,
+                    );
+                }
+            }
+            quickPick.buttons = [...filters.keys()];
+            if (languages.size < 2 || (languageFilter && !languages.has(languageFilter))) {
+                languageFilter = undefined;
+            }
+            const language = languageFilter && languages.get(languageFilter);
+            quickPick.title = language
+                ? vscode.l10n.t('Start New Interpreter Session — {0}', language.languageName)
+                : vscode.l10n.t('Start New Interpreter Session');
+            quickPick.items = buildRuntimeQuickPickItems(
+                language
+                    ? candidates.filter((item) => item.languageId === language.languageId)
+                    : candidates,
+                order,
+            );
+            const activeItem =
+                (active &&
+                    quickPick.items.find(
+                        (item) =>
+                            item.languageId === active.languageId &&
+                            item.runtimePath === active.runtimePath,
+                    )) ??
+                quickPick.items.find((item) => item.picked);
             if (activeItem) {
                 quickPick.activeItems = [activeItem];
             }
 
             quickPick.busy = this._runtimeManager.isDiscovering;
             quickPick.placeholder = quickPick.busy
-                ? 'Discovering interpreters...'
+                ? vscode.l10n.t('Discovering interpreters...')
                 : quickPick.items.some((item) => item.kind !== vscode.QuickPickItemKind.Separator)
                   ? undefined
-                  : 'No interpreters found';
+                  : vscode.l10n.t('No interpreters found');
         };
 
         return new Promise<RuntimeQuickPickItem | undefined>((resolve) => {
             let accepted: RuntimeQuickPickItem | undefined;
             const disposables = [
+                quickPick.onDidTriggerButton((button) => {
+                    const id = filters.get(button);
+                    languageFilter = languageFilter === id ? undefined : id;
+                    rebuildItems();
+                }),
+                vscode.workspace.onDidChangeConfiguration((event) => {
+                    if (event.affectsConfiguration('interpreters.languageOrder')) rebuildItems();
+                }),
                 this._runtimeManager.onDidDiscoverRuntime(rebuildItems),
                 this._runtimeManager.onDidFinishDiscovery(rebuildItems),
                 quickPick.onDidAccept(() => {
@@ -1149,11 +1250,22 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
                 continue;
             }
 
+            const info = provider.getRuntimePickerInfo?.(installation);
+            if (info?.hidden) continue;
             seenRuntimePaths.add(runtimePath);
             runtimeItems.push({
-                label: provider.formatRuntimeName(installation),
+                languageId: preferredLanguageId,
+                label:
+                    info?.label ??
+                    session.runtimeMetadata.runtimeName ??
+                    provider.formatRuntimeName(installation),
                 iconPath: provider.getRuntimeIconPath?.(installation),
-                description: this._toRuntimeSourceLabel(provider.getRuntimeSource(installation)),
+                description:
+                    info?.description ??
+                    this._toRuntimeSourceLabel(
+                        session.runtimeMetadata.runtimeSource ??
+                            provider.getRuntimeSource(installation),
+                    ),
                 detail: runtimePath,
                 installation,
             });
@@ -1163,32 +1275,39 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
         if (runtimeItems.length > 0) {
             items.push({
                 kind: vscode.QuickPickItemKind.Separator,
-                label: 'Recent',
+                label: vscode.l10n.t('Recent'),
             });
             items.push(...runtimeItems);
         }
 
         // Running sessions section (for switching)
-        if (allSessions.length > 1) {
+        const runningSessions = allSessions.filter(
+            (session) =>
+                session.state !== RuntimeState.Exited && session.state !== RuntimeState.Exiting,
+        );
+        if (runningSessions.some((session) => session.sessionId !== activeSession?.sessionId)) {
             items.push({
                 kind: vscode.QuickPickItemKind.Separator,
-                label: 'Running Sessions',
+                label: vscode.l10n.t('Running Sessions'),
             });
-            for (const session of allSessions) {
+            for (const session of runningSessions) {
+                const sessionProvider = this._runtimeManager.getRuntimeProvider(
+                    session.runtimeMetadata.languageId,
+                );
                 const installation = this._resolveInstallationForSession(session);
                 const sessionName =
                     session.dynState.sessionName ||
                     session.sessionMetadata.sessionName ||
                     session.runtimeMetadata.runtimeName ||
-                    'R';
+                    session.runtimeMetadata.languageId;
                 const isActive = activeSession && session.sessionId === activeSession.sessionId;
                 items.push({
                     label: sessionName,
                     iconPath: installation
-                        ? (provider.getRuntimeIconPath?.(installation) ??
+                        ? (sessionProvider?.getRuntimeIconPath?.(installation) ??
                           new vscode.ThemeIcon('debug-start'))
                         : new vscode.ThemeIcon('debug-start'),
-                    description: isActive ? '(active)' : '',
+                    description: isActive ? vscode.l10n.t('(active)') : '',
                     action: 'switchSession',
                     sessionId: session.sessionId,
                 });
@@ -1197,12 +1316,12 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
 
         items.push({
             kind: vscode.QuickPickItemKind.Separator,
-            label: 'More',
+            label: vscode.l10n.t('More'),
         });
         items.push({
-            label: 'Start Another...',
+            label: vscode.l10n.t('Start Another...'),
             iconPath: new vscode.ThemeIcon('add'),
-            detail: `Choose from discovered ${provider.languageName} installations`,
+            detail: vscode.l10n.t('Choose from discovered interpreters'),
             alwaysShow: true,
             action: 'startAnother',
         });
@@ -1275,9 +1394,10 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
         try {
             const items = this._buildSessionQuickLaunchItems();
             const selected = await vscode.window.showQuickPick<SessionQuickLaunchPickItem>(items, {
-                title: 'Quick Launch Session',
-                placeHolder:
+                title: vscode.l10n.t('Quick Launch Session'),
+                placeHolder: vscode.l10n.t(
                     'Start a new session from a recent runtime or choose another installation',
+                ),
                 canPickMany: false,
             });
 
@@ -1295,14 +1415,14 @@ export class SupervisorApplication implements vscode.Disposable, ISupervisorFram
                 return;
             }
 
-            if (!selected.installation) {
+            if (!selected.languageId || selected.installation === undefined) {
                 return;
             }
 
             await this._startSessionForInstallation(
-                this._getPreferredLanguageId(),
+                selected.languageId,
                 selected.installation,
-                this._requireRuntimeProvider(this._getPreferredLanguageId()).formatRuntimeName(
+                this._requireRuntimeProvider(selected.languageId).formatRuntimeName(
                     selected.installation,
                 ),
             );

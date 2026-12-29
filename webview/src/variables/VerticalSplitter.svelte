@@ -181,9 +181,7 @@
     >
         {#if showSash && (hovering || resizing)}
             <div
-                class="sash-indicator"
-                class:hovering
-                class:resizing
+                class={['sash-indicator', { hovering, resizing }]}
                 style="width: {Math.max(2, Math.trunc(sashWidth / 2))}px;"
             ></div>
         {/if}

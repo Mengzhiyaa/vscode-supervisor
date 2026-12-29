@@ -319,7 +319,7 @@
     });
 </script>
 
-<div class="splitter-root {rootClass}" class:collapsible style={`width: ${splitterWidth}px;`}>
+<div class={['splitter-root', rootClass, { collapsible }]} style={`width: ${splitterWidth}px;`}>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -342,9 +342,7 @@
     >
         {#if showSash && (hovering || resizing)}
             <div
-                class="sash-indicator"
-                class:hovering
-                class:resizing
+                class={['sash-indicator', { hovering, resizing }]}
                 style={`width: ${sashIndicatorWidth}px;`}
             ></div>
         {/if}
@@ -360,8 +358,11 @@
         >
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <span
-                class="expand-collapse-button-face codicon {buttonChevronClass}"
-                class:highlighted={highlightExpandCollapse}
+                class={[
+                    'expand-collapse-button-face codicon',
+                    buttonChevronClass,
+                    { highlighted: highlightExpandCollapse },
+                ]}
                 onpointerenter={handleButtonPointerEnter}
                 onpointerleave={handleButtonPointerLeave}
             ></span>

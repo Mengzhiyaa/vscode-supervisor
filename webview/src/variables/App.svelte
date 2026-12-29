@@ -1252,8 +1252,7 @@
     {/if}
 
     <div
-        class="variables-container"
-        class:disabled={activeInstanceDisabled}
+        class={['variables-container', { disabled: activeInstanceDisabled }]}
         bind:this={variablesContainer}
         bind:clientWidth={containerWidth}
         bind:clientHeight={containerHeight}
@@ -1266,7 +1265,11 @@
         aria-disabled={activeInstanceDisabled}
         onkeydown={handleKeyDown}
         onscroll={handleContainerScroll}
-        onwheel={() => (lastManualScrollTime = Date.now())}
+        onwheel={(event) => {
+            if (event.ctrlKey || event.defaultPrevented) return;
+            event.stopPropagation();
+            lastManualScrollTime = Date.now();
+        }}
         onpointerdown={() => (lastManualScrollTime = Date.now())}
         onfocus={() => (focused = true)}
         onblur={() => (focused = false)}
@@ -1274,12 +1277,7 @@
         {#if loading}
             <VariablesEmpty initializing={true} />
         {:else if currentEntries.length === 0}
-            <VariablesEmpty
-                hasFilter={filterText.length > 0}
-                message={!activeSessionId
-                    ? localize('variables.noActiveSession', 'There is no active session.')
-                    : undefined}
-            />
+            <VariablesEmpty hasFilter={filterText.length > 0} />
         {:else}
             <div
                 class="variables-list virtualized"
@@ -1356,7 +1354,7 @@
 </div>
 
 {#if contextMenuVisible && contextMenuEntry}
-    {@const menuItems = getContextMenuItems(contextMenuEntry)}
+    {const menuItems = $derived(getContextMenuItems(contextMenuEntry))}
     {#if menuItems.length > 0}
         <ContextMenu
             items={menuItems}

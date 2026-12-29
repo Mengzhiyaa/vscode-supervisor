@@ -293,14 +293,17 @@ export function registerConsoleActions(
         [CoreCommandIds.consoleShowTabs, true],
         [CoreCommandIds.consoleHideTabs, false],
     ] as const) {
-        disposables.push(vscode.commands.registerCommand(command, () => {
-            const settings = vscode.workspace.getConfiguration();
-            const key = CoreConfigurationKeys.consoleTabsEnabled;
-            const target = settings.inspect(key)?.workspaceValue === undefined
-                ? vscode.ConfigurationTarget.Global
-                : vscode.ConfigurationTarget.Workspace;
-            return settings.update(key, enabled, target);
-        }));
+        disposables.push(
+            vscode.commands.registerCommand(command, () => {
+                const settings = vscode.workspace.getConfiguration();
+                const key = CoreConfigurationKeys.consoleTabsEnabled;
+                const target =
+                    settings.inspect(key)?.workspaceValue === undefined
+                        ? vscode.ConfigurationTarget.Global
+                        : vscode.ConfigurationTarget.Workspace;
+                return settings.update(key, enabled, target);
+            }),
+        );
     }
 
     // Clear Console (Ctrl+L)

@@ -14,6 +14,7 @@ const MS_PER_HOUR = 60 * 60 * 1_000;
 
 export interface CachedPackageMetadata {
     version: string;
+    environmentVersion?: string;
     outdated?: boolean;
     latestVersion?: string;
     vulnerabilities?: import('../../api').PackageVulnerability[];

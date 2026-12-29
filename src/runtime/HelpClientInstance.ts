@@ -35,8 +35,16 @@ export class HelpClientInstance implements vscode.Disposable {
      * @param topic The topic to show.
      * @returns A promise that resolves to true if the topic was found.
      */
-    async showHelpTopic(topic: string): Promise<boolean> {
-        return this._comm.showHelpTopic(topic);
+    async showHelpTopic(topic: string, packageName?: string): Promise<boolean> {
+        return this._comm.showHelpTopic(topic, packageName);
+    }
+
+    getHelpTopics(query: string) {
+        return this._comm.getHelpTopics(query);
+    }
+
+    searchHelp(query: string, searchId: string): Promise<boolean> {
+        return this._comm.searchHelp(query, searchId);
     }
 
     /**

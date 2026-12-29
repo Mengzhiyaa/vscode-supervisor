@@ -65,7 +65,7 @@
 </script>
 
 <div class="action-bar-filter-container" style:width={widthStyle}>
-    <div class="action-bar-filter-input {sizeClassName}" class:focused>
+    <div class={['action-bar-filter-input', sizeClassName, { focused }]}>
         <input
             bind:this={inputRef}
             class="text-input"

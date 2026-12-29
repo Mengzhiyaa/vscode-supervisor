@@ -51,6 +51,9 @@
             return Math.round(value).toString();
         }
 
+        // The backend sends exact BIGINT bounds as text, including values beyond 2^53.
+        if (/^-?\d+$/.test(value)) return value;
+
         const numericValue = Number.parseFloat(value);
         return Number.isNaN(numericValue) ? value : Math.round(numericValue).toString();
     }

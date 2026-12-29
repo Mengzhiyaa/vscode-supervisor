@@ -172,15 +172,17 @@ export class TableDataCache {
         for (const selection of columns) {
             const column = this._values.get(selection.column_index);
             const flags: boolean[] = [];
-            result.columns.push(selectionIndices(selection).map((rowIndex) => {
-                const item = column?.get(rowIndex);
-                if (typeof item === 'object') {
-                    flags.push(item.match);
-                    return item.value;
-                }
-                complete = false;
-                return item ?? '';
-            }));
+            result.columns.push(
+                selectionIndices(selection).map((rowIndex) => {
+                    const item = column?.get(rowIndex);
+                    if (typeof item === 'object') {
+                        flags.push(item.match);
+                        return item.value;
+                    }
+                    complete = false;
+                    return item ?? '';
+                }),
+            );
             matches.push(flags);
         }
         if (complete && matches.some((flags) => flags.length)) {

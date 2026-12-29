@@ -114,11 +114,7 @@
 
 <div
     id={`variable-entry-${id}`}
-    class="variable-item"
-    class:selected
-    class:focused
-    class:recent
-    class:disabled
+    class={['variable-item', { selected, focused, recent, disabled }]}
     role="treeitem"
     tabindex="-1"
     aria-selected={selected}
@@ -157,9 +153,7 @@
         {#if hasViewer}
             <div class="right-column">
                 <button
-                    class="viewer-icon"
-                    class:enabled={!viewerLoading}
-                    class:disabled={viewerLoading}
+                    class={['viewer-icon', { enabled: !viewerLoading, disabled: viewerLoading }]}
                     title={viewerLoading
                         ? localize('variables.loading', 'Loading...')
                         : kind === 'table'

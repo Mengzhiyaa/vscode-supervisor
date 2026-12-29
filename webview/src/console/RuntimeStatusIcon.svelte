@@ -41,8 +41,7 @@
 </script>
 
 <span
-    class="runtime-status-icon {sizeClass}"
-    class:animate-spin={config.animate}
+    class={['runtime-status-icon', sizeClass, { 'animate-spin': config.animate }]}
     style="color: {config.color}"
     title={status.charAt(0).toUpperCase() + status.slice(1)}
 >

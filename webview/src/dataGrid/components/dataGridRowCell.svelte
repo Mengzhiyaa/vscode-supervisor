@@ -301,8 +301,7 @@
 
 <div
     bind:this={cellRef}
-    class="data-grid-row-cell"
-    class:pinned
+    class={['data-grid-row-cell', { pinned }]}
     role="presentation"
     data-column-index={columnIndex}
     data-row-index={rowIndex}
@@ -318,8 +317,7 @@
         <div class="border-overlay">
             {#if !selected && isCursorCell}
                 <div
-                    class="cursor-border"
-                    class:dimmed={!focused}
+                    class={['cursor-border', { dimmed: !focused }]}
                     style:top="{instance.cursorOffset}px"
                     style:right="{instance.cursorOffset}px"
                     style:bottom="{instance.cursorOffset}px"
@@ -330,13 +328,19 @@
 
         {#if selected}
             <div
-                class="selection-overlay"
-                class:focused
-                class:selected-top={(cellSelectionState & CellSelectionState.SelectedTop) !== 0}
-                class:selected-bottom={(cellSelectionState & CellSelectionState.SelectedBottom) !==
-                    0}
-                class:selected-left={(cellSelectionState & CellSelectionState.SelectedLeft) !== 0}
-                class:selected-right={(cellSelectionState & CellSelectionState.SelectedRight) !== 0}
+                class={[
+                    'selection-overlay',
+                    {
+                        focused,
+                        'selected-top': (cellSelectionState & CellSelectionState.SelectedTop) !== 0,
+                        'selected-bottom':
+                            (cellSelectionState & CellSelectionState.SelectedBottom) !== 0,
+                        'selected-left':
+                            (cellSelectionState & CellSelectionState.SelectedLeft) !== 0,
+                        'selected-right':
+                            (cellSelectionState & CellSelectionState.SelectedRight) !== 0,
+                    },
+                ]}
             >
                 {#if isCursorCell}
                     <div
@@ -365,14 +369,20 @@
             <div class="text-container {columnAlignment}">
                 <div
                     bind:this={contentRef}
-                    class="text-value"
-                    class:search-match={dataCell?.searchMatch}
-                    class:special-value={isSpecialValue}
+                    class={[
+                        'text-value',
+                        {
+                            'search-match': dataCell?.searchMatch,
+                            'special-value': isSpecialValue,
+                        },
+                    ]}
                     title={!instance.hoverManager ? value : undefined}
                 >
                     {#each renderedValueParts as part, index (index)}
-                        {@const renderedPart = renderPart(part)}
-                        <span class:whitespace={renderedPart.whitespace}>{renderedPart.text}</span>
+                        {const renderedPart = $derived(renderPart(part))}
+                        <span class={{ whitespace: renderedPart.whitespace }}
+                            >{renderedPart.text}</span
+                        >
                     {/each}
                 </div>
             </div>
@@ -382,8 +392,7 @@
     {#if instance.columnResize}
         <button
             type="button"
-            class="data-grid-vertical-splitter"
-            class:active={resizingWidth}
+            class={['data-grid-vertical-splitter', { active: resizingWidth }]}
             tabindex="-1"
             aria-label="Resize column"
             onmousedown={beginWidthResize}
@@ -393,8 +402,7 @@
     {#if instance.rowResize}
         <button
             type="button"
-            class="horizontal-splitter"
-            class:active={resizingHeight}
+            class={['horizontal-splitter', { active: resizingHeight }]}
             tabindex="-1"
             aria-label="Resize row"
             onmousedown={beginHeightResize}
@@ -404,7 +412,10 @@
 
 <style>
     .search-match {
-        background-color: var(--vscode-editor-findMatchHighlightBackground, rgba(255, 191, 0, 0.35));
+        background-color: var(
+            --vscode-editor-findMatchHighlightBackground,
+            rgba(255, 191, 0, 0.35)
+        );
         outline: 1px solid var(--vscode-editor-findMatchHighlightBorder, transparent);
     }
 

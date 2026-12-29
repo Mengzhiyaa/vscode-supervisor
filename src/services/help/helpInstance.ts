@@ -18,7 +18,8 @@ import {
 export class PositronHelpInstance implements vscode.Disposable {
     private readonly _runtimeDisposables: vscode.Disposable[] = [];
     private _clientDisposables: vscode.Disposable[] = [];
-    private _clientHandlerRegistered = false;
+    private _clientManager?: RuntimeClientManager;
+    private _clientRegistration?: vscode.Disposable;
     private _helpClient: HelpClientInstance | undefined;
 
     constructor(
@@ -34,10 +35,12 @@ export class PositronHelpInstance implements vscode.Disposable {
     }
 
     dispose(): void {
-        this._disposeClientDisposables();
+        this._clientRegistration?.dispose();
+        this._clientRegistration = undefined;
+        this._clientManager = undefined;
+        this._disposeHelpClient();
         this._runtimeDisposables.forEach((d) => d.dispose());
         this._runtimeDisposables.length = 0;
-        this._helpClient = undefined;
     }
 
     private _attachToSession(): void {
@@ -56,6 +59,7 @@ export class PositronHelpInstance implements vscode.Disposable {
             }),
             this._session.onDidChangeRuntimeState((state) => {
                 if (state === RuntimeState.Exited) {
+                    this._disposeHelpClient();
                     this._helpService.deleteHelpEntriesForSession(this._session.sessionId);
                 }
             }),
@@ -63,21 +67,20 @@ export class PositronHelpInstance implements vscode.Disposable {
     }
 
     private _attachToClientManager(manager: RuntimeClientManager, reason: string): void {
-        if (!this._clientHandlerRegistered) {
-            this._outputChannel.debug(
-                `[HelpInstance] Registering Help client handler for session ${this._session.sessionId} (${reason})`,
-            );
-            this._runtimeDisposables.push(
-                manager.registerClientHandler({
-                    clientType: RuntimeClientType.Help,
-                    callback: (client, _params) => {
-                        this._handleHelpClient(client);
-                        return true;
-                    },
-                }),
-            );
-            this._clientHandlerRegistered = true;
-        }
+        if (this._clientManager === manager) return;
+        this._clientRegistration?.dispose();
+        this._disposeHelpClient();
+        this._clientManager = manager;
+        this._outputChannel.debug(
+            `[HelpInstance] Registering help client handler for session ${this._session.sessionId} (${reason})`,
+        );
+        this._clientRegistration = manager.registerClientHandler({
+            clientType: RuntimeClientType.Help,
+            callback: (client) => {
+                this._handleHelpClient(client);
+                return true;
+            },
+        });
 
         const existingClientId = manager.helpClientId;
         if (existingClientId) {
@@ -92,10 +95,7 @@ export class PositronHelpInstance implements vscode.Disposable {
     }
 
     private _handleHelpClient(client: RuntimeClientInstance): void {
-        this._disposeClientDisposables();
-        if (this._helpClient) {
-            this._helpClient.dispose();
-        }
+        this._disposeHelpClient();
 
         this._helpClient = new HelpClientInstance(client, this._session.runtimeMetadata.languageId);
         this._helpService.registerHelpClient(this._session, this._helpClient);
@@ -116,8 +116,12 @@ export class PositronHelpInstance implements vscode.Disposable {
         );
     }
 
-    private _disposeClientDisposables(): void {
+    private _disposeHelpClient(): void {
         this._clientDisposables.forEach((d) => d.dispose());
         this._clientDisposables = [];
+        if (!this._helpClient) return;
+        this._helpService.unregisterHelpClient(this._session.sessionId);
+        this._helpClient.dispose();
+        this._helpClient = undefined;
     }
 }

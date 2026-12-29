@@ -29,7 +29,7 @@
     let scrollableElement: HTMLDivElement;
 
     // Handle mouse pan state
-    let isPanning = $state(false);
+    let panPointer = $state<number>();
     let panStartX = 0;
     let panStartY = 0;
     let scrollStartX = 0;
@@ -42,7 +42,9 @@
     const scrollableHeight = $derived(isFit ? height : adjustedHeight);
     const imageWidth = $derived(isFit ? '100%' : `${adjustedWidth}px`);
     const imageHeight = $derived(isFit ? '100%' : `${adjustedHeight}px`);
-    const imageCursor = $derived(isFit ? 'default' : isPanning ? 'grabbing' : 'grab');
+    const imageCursor = $derived(
+        isFit ? 'default' : panPointer !== undefined ? 'grabbing' : 'grab',
+    );
 
     // Handle image load to get natural dimensions
     function handleImageLoad(event: Event) {
@@ -51,35 +53,37 @@
         naturalHeight = img.naturalHeight;
     }
 
-    // Mouse pan handlers
-    function handleMouseDown(event: MouseEvent) {
-        if (zoom === ZoomLevel.Fit) {
+    function startPan(event: PointerEvent) {
+        if (isFit || event.button !== 0 || !event.isPrimary || event.pointerType === 'touch')
             return;
-        }
-        isPanning = true;
+        // Let the native scrollbar handle drags on its own track.
+        const bounds = scrollableElement.getBoundingClientRect();
+        if (
+            event.clientX - bounds.left >= scrollableElement.clientWidth ||
+            event.clientY - bounds.top >= scrollableElement.clientHeight
+        )
+            return;
+        scrollableElement.setPointerCapture(event.pointerId);
+        panPointer = event.pointerId;
         panStartX = event.clientX;
         panStartY = event.clientY;
-        scrollStartX = scrollableElement?.scrollLeft || 0;
-        scrollStartY = scrollableElement?.scrollTop || 0;
+        scrollStartX = scrollableElement.scrollLeft;
+        scrollStartY = scrollableElement.scrollTop;
         event.preventDefault();
     }
 
-    function handleMouseMove(event: MouseEvent) {
-        if (!isPanning || !scrollableElement) {
-            return;
+    function movePan(event: PointerEvent) {
+        if (event.pointerId !== panPointer || isFit) return;
+        scrollableElement.scrollLeft = scrollStartX + panStartX - event.clientX;
+        scrollableElement.scrollTop = scrollStartY + panStartY - event.clientY;
+    }
+
+    function endPan(event: PointerEvent) {
+        if (event.pointerId !== panPointer) return;
+        panPointer = undefined;
+        if (scrollableElement.hasPointerCapture(event.pointerId)) {
+            scrollableElement.releasePointerCapture(event.pointerId);
         }
-        const deltaX = event.clientX - panStartX;
-        const deltaY = event.clientY - panStartY;
-        scrollableElement.scrollLeft = scrollStartX - deltaX;
-        scrollableElement.scrollTop = scrollStartY - deltaY;
-    }
-
-    function handleMouseUp() {
-        isPanning = false;
-    }
-
-    function handleMouseLeave() {
-        isPanning = false;
     }
 </script>
 
@@ -91,10 +95,14 @@
     style:height="{height}px"
     style:overflow={isFit ? 'hidden' : 'auto'}
     bind:this={scrollableElement}
-    onmousedown={handleMouseDown}
-    onmousemove={handleMouseMove}
-    onmouseup={handleMouseUp}
-    onmouseleave={handleMouseLeave}
+    onpointerdown={startPan}
+    onpointermove={movePan}
+    onpointerup={endPan}
+    onpointercancel={endPan}
+    onlostpointercapture={endPan}
+    onwheel={(event) => {
+        if (!event.ctrlKey) event.stopPropagation();
+    }}
     role="application"
     tabindex="0"
     aria-label={description}

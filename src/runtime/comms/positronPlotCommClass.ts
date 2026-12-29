@@ -96,12 +96,19 @@ export class PositronPlotCommClass extends PositronBaseComm {
         try {
             return await this.performRpc<PlotResult>(
                 'render',
-                preview ? ['size', 'pixel_ratio', 'format', 'preview'] : ['size', 'pixel_ratio', 'format'],
+                preview
+                    ? ['size', 'pixel_ratio', 'format', 'preview']
+                    : ['size', 'pixel_ratio', 'format'],
                 preview ? [requested, pixelRatio, format, true] : [requested, pixelRatio, format],
             );
         } catch (error) {
-            if ((!size && !preview) || !error || typeof error !== 'object' ||
-                !('code' in error) || error.code !== JsonRpcErrorCode.InvalidParams) {
+            if (
+                (!size && !preview) ||
+                !error ||
+                typeof error !== 'object' ||
+                !('code' in error) ||
+                error.code !== JsonRpcErrorCode.InvalidParams
+            ) {
                 throw error;
             }
         }

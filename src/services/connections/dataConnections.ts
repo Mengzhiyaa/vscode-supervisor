@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import * as vscode from 'vscode';
 import {
     DataConnectionNodeKind,
@@ -37,11 +38,14 @@ export interface DataConnectionProfile {
     connectionName: string;
     mechanismId: string;
     parameterValues: DataConnectionParameterValues;
+    /** Chosen at creation. Existing profiles default to global storage. */
+    readonly scope?: 'workspace' | 'global';
     autoConnect?: boolean;
 }
 
 interface PersistedDataConnectionProfile {
     readonly profile: DataConnectionProfile;
+    readonly workspaceSecretId?: string;
     readonly secretParameterIds: readonly string[];
 }
 
@@ -214,12 +218,25 @@ export class DataConnectionProfileStore implements vscode.Disposable {
     constructor(
         private readonly _state: vscode.Memento,
         private readonly _secrets: vscode.SecretStorage,
+        private readonly _workspaceState?: vscode.Memento,
     ) {
-        for (const persisted of _state.get<PersistedDataConnectionProfile[]>(
+        this._load(_state, false);
+        if (_workspaceState) {
+            this._load(_workspaceState, true);
+        }
+    }
+
+    private _load(state: vscode.Memento, workspace: boolean): void {
+        for (const persisted of state.get<PersistedDataConnectionProfile[]>(
             ProfilesStorageKey,
             [],
         )) {
-            if (isPersistedProfile(persisted)) {
+            if (
+                isPersistedProfile(persisted) &&
+                (persisted.profile.scope === 'workspace') === workspace &&
+                (!workspace || typeof persisted.workspaceSecretId === 'string') &&
+                !this._profiles.has(persisted.profile.id)
+            ) {
                 this._profiles.set(persisted.profile.id, clonePersistedProfile(persisted));
             }
         }
@@ -245,7 +262,9 @@ export class DataConnectionProfileStore implements vscode.Disposable {
         }
         const profile = cloneProfile(persisted.profile);
         for (const parameterId of persisted.secretParameterIds) {
-            const value = await this._secrets.get(secretKey(id, parameterId));
+            const value = await this._secrets.get(
+                secretKey(id, parameterId, persisted.workspaceSecretId),
+            );
             if (value !== undefined) {
                 profile.parameterValues[parameterId] = value;
             }
@@ -258,23 +277,47 @@ export class DataConnectionProfileStore implements vscode.Disposable {
         secretParameterIds: readonly string[],
     ): Promise<DataConnectionProfile> {
         const previous = this._profiles.get(profile.id);
+        const sanitized = cloneProfile(
+            previous?.profile.scope && !profile.scope
+                ? { ...profile, scope: previous.profile.scope }
+                : profile,
+        );
+        const workspace = sanitized.scope === 'workspace';
+        if (workspace && !this._workspaceState) {
+            throw new Error(vscode.l10n.t('Open a workspace to save a workspace connection.'));
+        }
+        if (previous && (previous.profile.scope === 'workspace') !== workspace) {
+            throw new Error(vscode.l10n.t('A saved connection cannot change its storage scope.'));
+        }
+        // SecretStorage is global even when the profile belongs to one workspace.
+        const workspaceSecretId = workspace
+            ? (previous?.workspaceSecretId ?? randomUUID())
+            : undefined;
         const secretIds = new Set(secretParameterIds);
-        const sanitized = cloneProfile(profile);
         for (const parameterId of secretIds) {
             const value = profile.parameterValues[parameterId];
             if (value !== undefined && value !== '') {
-                await this._secrets.store(secretKey(profile.id, parameterId), String(value));
+                await this._secrets.store(
+                    secretKey(profile.id, parameterId, workspaceSecretId),
+                    String(value),
+                );
             }
             delete sanitized.parameterValues[parameterId];
         }
         for (const oldParameterId of previous?.secretParameterIds ?? []) {
             if (!secretIds.has(oldParameterId)) {
-                await this._secrets.delete(secretKey(profile.id, oldParameterId));
+                await this._secrets.delete(
+                    secretKey(profile.id, oldParameterId, workspaceSecretId),
+                );
             }
         }
-        const persisted = { profile: sanitized, secretParameterIds: [...secretIds] };
+        const persisted = {
+            profile: sanitized,
+            workspaceSecretId,
+            secretParameterIds: [...secretIds],
+        };
         this._profiles.set(profile.id, persisted);
-        await this._persist();
+        await this._persist(persisted.profile);
         this._onDidChangeProfiles.fire(this.getProfiles());
         return cloneProfile(sanitized);
     }
@@ -286,7 +329,7 @@ export class DataConnectionProfileStore implements vscode.Disposable {
             return;
         }
         persisted.profile.lastUsedAt = when;
-        await this._persist();
+        await this._persist(persisted.profile);
         this._onDidChangeProfiles.fire(this.getProfiles());
     }
 
@@ -298,19 +341,29 @@ export class DataConnectionProfileStore implements vscode.Disposable {
         this._profiles.delete(id);
         await Promise.all(
             persisted.secretParameterIds.map((parameterId) =>
-                this._secrets.delete(secretKey(id, parameterId)),
+                this._secrets.delete(secretKey(id, parameterId, persisted.workspaceSecretId)),
             ),
         );
-        await this._persist();
+        await this._persist(persisted.profile);
         this._onDidChangeProfiles.fire(this.getProfiles());
         return true;
     }
 
-    private async _persist(): Promise<void> {
-        await this._state.update(
-            ProfilesStorageKey,
-            [...this._profiles.values()].map(clonePersistedProfile),
-        );
+    private async _persist(profile: DataConnectionProfile): Promise<void> {
+        const workspace = profile.scope === 'workspace';
+        const state = workspace ? this._workspaceState! : this._state;
+        // Preserve records outside this window's view, including any profile
+        // shadowed by a global profile with the same provider-supplied ID.
+        const records = state.get<PersistedDataConnectionProfile[]>(ProfilesStorageKey, []);
+        const index = records.findIndex((entry) => entry.profile?.id === profile.id);
+        const next = [...records];
+        const current = this._profiles.get(profile.id);
+        if (current) {
+            next[index < 0 ? next.length : index] = clonePersistedProfile(current);
+        } else if (index >= 0) {
+            next.splice(index, 1);
+        }
+        await state.update(ProfilesStorageKey, next);
     }
 
     dispose(): void {
@@ -336,7 +389,10 @@ export function getSecretParameterIds(
     );
 }
 
-function secretKey(profileId: string, parameterId: string): string {
+function secretKey(profileId: string, parameterId: string, workspaceSecretId?: string): string {
+    if (workspaceSecretId) {
+        return `${SecretStorageKeyPrefix}.workspace.${workspaceSecretId}.${encodeURIComponent(parameterId)}`;
+    }
     return `${SecretStorageKeyPrefix}.${encodeURIComponent(profileId)}.${encodeURIComponent(parameterId)}`;
 }
 
@@ -349,6 +405,7 @@ function clonePersistedProfile(
 ): PersistedDataConnectionProfile {
     return {
         profile: cloneProfile(value.profile),
+        workspaceSecretId: value.workspaceSecretId,
         secretParameterIds: [...value.secretParameterIds],
     };
 }

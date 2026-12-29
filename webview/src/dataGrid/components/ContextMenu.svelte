@@ -229,10 +229,9 @@
             {#if item.separator}
                 <div class="menu-separator" role="separator"></div>
             {:else}
-                {@const checkable = item.checked !== undefined}
+                {const checkable = $derived(item.checked !== undefined)}
                 <button
-                    class="menu-item"
-                    class:checkable
+                    class={['menu-item', { checkable }]}
                     disabled={item.disabled}
                     role={checkable ? 'menuitemcheckbox' : 'menuitem'}
                     aria-checked={checkable ? item.checked : undefined}

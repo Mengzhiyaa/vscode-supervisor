@@ -1,4 +1,5 @@
 {
+  "interpreters.languageOrder.description": "Language IDs to show first in the interpreter picker, in order. Other languages follow alphabetically.",
   "supervisor.console.cancelCodeSubmission.title": "Cancel Code Submission",
   "supervisor.console.runCodeAsIs.title": "Run Code as Is",
   "supervisor.console.quickSuggestionsMinimumLength.description": "Minimum number of characters in a word before the Console shows automatic suggestions. Explicit completion requests and trigger characters can show suggestions sooner.",

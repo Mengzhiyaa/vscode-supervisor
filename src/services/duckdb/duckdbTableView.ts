@@ -24,7 +24,13 @@ import {
 import { createDuckDBReadPlan, type IDuckDBReadPlan } from './duckdbReadPlan';
 import { readXlsxWorksheetMetadata, type XlsxWorksheetMetadata } from './xlsxWorkbook';
 import { globalSearch, isColumnFilter } from '../../shared/dataExplorer';
-import { escapeIdentifier, escapeValue, buildWhereClause, buildCountQuery, searchPredicate } from './sqlBuilder';
+import {
+    escapeIdentifier,
+    escapeValue,
+    buildWhereClause,
+    buildCountQuery,
+    searchPredicate,
+} from './sqlBuilder';
 import {
     ColumnSchema,
     ColumnDisplayType,
@@ -744,15 +750,19 @@ export class DuckDBTableView {
                 // Limit the candidates after column filters, before text matching or sorting.
                 const order = this._getReadPlan().rowOrder;
                 const count = await this._duckdb.query(
-                    `SELECT count(*) AS cnt FROM ${relation}${where}`, token,
+                    `SELECT count(*) AS cnt FROM ${relation}${where}`,
+                    token,
                 );
                 if (Number(getFirstRowValue(count, ['cnt'])) > rows) {
                     scanned = rows;
-                    const names = new Set(this._fullSchema.map((col) => col.column_name.toLowerCase()));
+                    const names = new Set(
+                        this._fullSchema.map((col) => col.column_name.toLowerCase()),
+                    );
                     let key = '__search_ordinal';
                     while (names.has(key)) key += '_';
                     const ordinal = escapeIdentifier(key);
-                    const candidates = `SELECT ${order} AS ${ordinal}, * FROM ${relation}` +
+                    const candidates =
+                        `SELECT ${order} AS ${ordinal}, * FROM ${relation}` +
                         `${where} ORDER BY ${order} LIMIT ${rows}`;
                     where = `\nWHERE ${order} IN (SELECT ${ordinal} FROM (${candidates}) AS candidates WHERE ${predicate})`;
                 }
@@ -763,7 +773,10 @@ export class DuckDBTableView {
         }
         let count = this._unfilteredRowCount;
         if (where) {
-            const result = await this._duckdb.query(`SELECT COUNT(*) AS cnt FROM ${relation}${where}`, token);
+            const result = await this._duckdb.query(
+                `SELECT COUNT(*) AS cnt FROM ${relation}${where}`,
+                token,
+            );
             count = Number(getFirstRowValue(result, ['cnt']) ?? 0);
         }
         // Publish the new filter and count together only after the query succeeds.
@@ -1267,7 +1280,9 @@ export class DuckDBTableView {
         if (this._searchRowsScanned !== undefined) {
             const columns = buildWhereClause(this._rowFilters.filter(isColumnFilter));
             const search = globalSearch(this._rowFilters)!;
-            const predicate = this._fullSchema.map((column) => searchPredicate(column, search)).join(' OR ');
+            const predicate = this._fullSchema
+                .map((column) => searchPredicate(column, search))
+                .join(' OR ');
             result[1] = `FROM (SELECT * FROM "${escapedFilename}" ${columns} LIMIT ${this._searchRowsScanned}) AS candidates`;
             result.push(`WHERE (${predicate})`);
         } else if (this._whereClause) {

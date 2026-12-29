@@ -172,7 +172,9 @@ for (const suggestions of ['hidden', 'loading', 'empty', 'unfocused', 'enter-dis
                     suggestions === 'loading' ? 'Loading...' : 'No suggestions.',
                 );
             } else {
-                await expect(widget.getByText('pi_value_completion', { exact: true })).toBeVisible();
+                await expect(
+                    widget.getByText('pi_value_completion', { exact: true }),
+                ).toBeVisible();
             }
             await expect(widget.locator('.monaco-list-row.focused')).toHaveCount(
                 suggestions === 'enter-disabled' ? 1 : 0,
@@ -648,7 +650,8 @@ test('Console puts completions and their documentation in front of signature hel
                             parameters: [
                                 {
                                     label: 'data',
-                                    documentation: 'The data parameter in the current function call.',
+                                    documentation:
+                                        'The data parameter in the current function call.',
                                 },
                                 { label: 'mapping' },
                             ],
@@ -672,7 +675,11 @@ test('Console puts completions and their documentation in front of signature hel
             }),
             resolveCompletionItem: (item) =>
                 item.label === 'data = '
-                    ? { ...item, detail: 'ggplot()', documentation: 'Default dataset to use for plot.' }
+                    ? {
+                          ...item,
+                          detail: 'ggplot()',
+                          documentation: 'Default dataset to use for plot.',
+                      }
                     : item,
         });
         editor.setValue(input);
@@ -695,30 +702,39 @@ test('Console puts completions and their documentation in front of signature hel
             .find((editor) => editor.getDomNode()?.closest('.console-input'))!
             .trigger('test', 'editor.action.triggerParameterHints', null);
     });
-    await expect(signature.getByText('The data parameter in the current function call.')).toBeVisible();
+    await expect(
+        signature.getByText('The data parameter in the current function call.'),
+    ).toBeVisible();
     await expect
-        .poll(() => suggestions.evaluate((list) => {
-            const signature = list.closest('.monaco-editor')!
-                .querySelector('.parameter-hints-widget')!;
-            const completion = list.getBoundingClientRect();
-            const hints = signature.getBoundingClientRect();
-            const left = Math.max(completion.left, hints.left);
-            const right = Math.min(completion.right, hints.right);
-            const top = Math.max(completion.top, hints.top);
-            const bottom = Math.min(completion.bottom, hints.bottom);
-            return left < right && top < bottom && list.contains(
-                document.elementFromPoint((left + right) / 2, (top + bottom) / 2),
-            );
-        }))
+        .poll(() =>
+            suggestions.evaluate((list) => {
+                const signature = list
+                    .closest('.monaco-editor')!
+                    .querySelector('.parameter-hints-widget')!;
+                const completion = list.getBoundingClientRect();
+                const hints = signature.getBoundingClientRect();
+                const left = Math.max(completion.left, hints.left);
+                const right = Math.min(completion.right, hints.right);
+                const top = Math.max(completion.top, hints.top);
+                const bottom = Math.min(completion.bottom, hints.bottom);
+                return (
+                    left < right &&
+                    top < bottom &&
+                    list.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+                );
+            }),
+        )
         .toBe(true);
 
-    await expect.poll(async () => {
-        const [list, documentation] = await Promise.all([
-            suggestions.boundingBox(),
-            details.boundingBox(),
-        ]);
-        return !!list && !!documentation && documentation.x >= list.x + list.width - 2;
-    }).toBe(true);
+    await expect
+        .poll(async () => {
+            const [list, documentation] = await Promise.all([
+                suggestions.boundingBox(),
+                details.boundingBox(),
+            ]);
+            return !!list && !!documentation && documentation.x >= list.x + list.width - 2;
+        })
+        .toBe(true);
 
     await page.keyboard.press('Control+Space');
     await expect(details).not.toBeVisible();

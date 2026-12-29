@@ -332,6 +332,15 @@ export interface ILanguageRuntimeProvider<TInstallation = unknown> {
     promptForInstallation(logChannel: vscode.LogOutputChannel, options?: ILanguageInstallationPickerOptions): Promise<TInstallation | undefined>;
     formatRuntimeName(installation: TInstallation): string;
     getRuntimeIconPath?(installation: TInstallation): vscode.IconPath | undefined;
+    /** Optional localized picker labels for an installation. Paths and runtime identities stay unchanged. */
+    getRuntimePickerInfo?(installation: TInstallation): {
+        label?: string;
+        description?: string;
+        group?: string;
+        recommendationReason?: string;
+        unsupported?: boolean;
+        hidden?: boolean;
+    };
     getRuntimePath(installation: TInstallation): string;
     getRuntimeSource(installation: TInstallation): string;
     createRuntimeMetadata(context: vscode.ExtensionContext, installation: TInstallation, logChannel: vscode.LogOutputChannel): LanguageRuntimeMetadata;
@@ -632,6 +641,10 @@ export interface LanguageRuntimePackage {
     publishedDate?: string;
     attached?: boolean;
     outdated?: boolean;
+    /** Provided by the interpreter bundle, possibly alongside a user-installed copy. */
+    bundled?: boolean;
+    /** Version installed in the environment independently of the bundle. */
+    environmentVersion?: string;
     description?: string;
     title?: string;
     author?: string;
@@ -1041,6 +1054,8 @@ export interface IDataExplorerBackendTransport extends vscode.Disposable {
     readonly datasetId?: string;
     readonly clientId?: string;
     readonly onDidEmitEvent?: vscode.Event<IDataExplorerBackendEvent>;
+    /** Rebuild the dataset from its source. Omit for read-only snapshots. */
+    refresh?(): Promise<void>;
     handleRpc(request: IDataExplorerBackendRpcRequest): Promise<unknown>;
 }
 /**
@@ -1344,6 +1359,8 @@ export interface IDataConnectionProfile {
     connectionName: string;
     mechanismId: string;
     parameterValues: DataConnectionParameterValues;
+    /** Chosen at creation. Existing profiles default to global storage. */
+    readonly scope?: 'workspace' | 'global';
     autoConnect?: boolean;
 }
 export interface ISupervisorFrameworkApi {

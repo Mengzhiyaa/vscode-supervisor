@@ -115,6 +115,12 @@ textarea {
     height: 14px;
 }
 
+.tabs-container::-webkit-scrollbar,
+.history-browser-popup::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
 ::-webkit-scrollbar:vertical {
     border-left: 1px solid var(--vscode-editorWidget-border, transparent);
 }

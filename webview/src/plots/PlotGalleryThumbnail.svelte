@@ -81,7 +81,7 @@
     }
 </script>
 
-<div class="plot-thumbnail" class:selected>
+<div class={['plot-thumbnail', { selected }]}>
     <button
         bind:this={thumbnailButtonRef}
         type="button"

@@ -120,8 +120,7 @@
 
 <div
     bind:this={headerRef}
-    class="data-grid-row-header"
-    class:pinned
+    class={['data-grid-row-header', { pinned }]}
     role="presentation"
     data-row-index={rowIndex}
     style:top="{top}px"
@@ -137,15 +136,24 @@
 
         {#if selected}
             <div
-                class="selection-overlay"
-                class:focused
-                class:selected-top={(rowSelectionState & RowSelectionState.SelectedTop) !== 0}
-                class:selected-bottom={(rowSelectionState & RowSelectionState.SelectedBottom) !== 0}
+                class={[
+                    'selection-overlay',
+                    {
+                        focused,
+                        'selected-top': (rowSelectionState & RowSelectionState.SelectedTop) !== 0,
+                        'selected-bottom':
+                            (rowSelectionState & RowSelectionState.SelectedBottom) !== 0,
+                    },
+                ]}
             ></div>
         {/if}
     {/if}
 
-    <div class="content"><div class="text" class:search-match={matched} title={rowHeaderText}>{rowHeaderText}</div></div>
+    <div class="content">
+        <div class={['text', { 'search-match': matched }]} title={rowHeaderText}>
+            {rowHeaderText}
+        </div>
+    </div>
 
     {#if instance.rowHeadersResize}
         <div class="data-grid-vertical-splitter">
@@ -167,8 +175,7 @@
     {#if instance.rowResize}
         <button
             type="button"
-            class="horizontal-splitter"
-            class:active={resizingHeight}
+            class={['horizontal-splitter', { active: resizingHeight }]}
             tabindex="-1"
             aria-label="Resize row height"
             onmousedown={beginHeightResize}
@@ -178,7 +185,10 @@
 
 <style>
     .search-match {
-        background-color: var(--vscode-editor-findMatchHighlightBackground, rgba(255, 191, 0, 0.35));
+        background-color: var(
+            --vscode-editor-findMatchHighlightBackground,
+            rgba(255, 191, 0, 0.35)
+        );
         outline: 1px solid var(--vscode-editor-findMatchHighlightBorder, transparent);
     }
 

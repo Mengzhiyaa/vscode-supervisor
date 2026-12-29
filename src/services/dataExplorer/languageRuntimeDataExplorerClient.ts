@@ -3,7 +3,7 @@
  *  1:1 port from Positron's languageRuntimeDataExplorerClient.ts
  *--------------------------------------------------------------------------------------------*/
 
-import { getErrorSummary, formatErrorForLogging } from '../../shared/errors';
+import { getErrorMessage, getErrorSummary, formatErrorForLogging } from '../../shared/errors';
 import * as vscode from 'vscode';
 import {
     BackendState,
@@ -11,6 +11,7 @@ import {
     TableData,
     TableRowLabels,
     FormatOptions,
+    ColumnSchema,
     ColumnSelection,
     ColumnFilter,
     RowFilter,
@@ -122,6 +123,7 @@ export class DataExplorerClientInstance implements vscode.Disposable {
     private _numPendingTasks = 0;
     private _disposed = false;
     private _closeNotified = false;
+    private _refreshing = false;
 
     // Format options
     private readonly _dataFormatOptions = DEFAULT_DATA_FORMAT_OPTIONS;
@@ -146,7 +148,7 @@ export class DataExplorerClientInstance implements vscode.Disposable {
     private readonly _onDidUpdateBackendState = new vscode.EventEmitter<BackendState>();
 
     constructor(
-        private readonly _comm: IDataExplorerComm,
+        private readonly _comm: IDataExplorerComm & { refresh?(): Promise<void> },
         private readonly _logChannel: vscode.LogOutputChannel,
     ) {
         this._disposables.push(this._onDidClose);
@@ -158,6 +160,7 @@ export class DataExplorerClientInstance implements vscode.Disposable {
         // Typed backend events.
         this._disposables.push(
             this._comm.onDidSchemaUpdate(() => {
+                if (this._refreshing) return;
                 this._logChannel.debug('DataExplorerClientInstance: Schema update received');
                 this.updateBackendState().then(() => {
                     this._onDidSchemaUpdate.fire({});
@@ -166,6 +169,7 @@ export class DataExplorerClientInstance implements vscode.Disposable {
         );
         this._disposables.push(
             this._comm.onDidDataUpdate(() => {
+                if (this._refreshing) return;
                 this._logChannel.debug('DataExplorerClientInstance: Data update received');
                 this.updateBackendState().then(() => {
                     this._onDidDataUpdate.fire({});
@@ -263,6 +267,126 @@ export class DataExplorerClientInstance implements vscode.Disposable {
         return this._cachedBackendState;
     }
 
+    get supportsRefresh(): boolean {
+        return (
+            !this._disposed &&
+            !this._closeNotified &&
+            this._status !== DataExplorerClientStatus.Disconnected &&
+            typeof this._comm.refresh === 'function'
+        );
+    }
+
+    /** The editor serializes refresh with sort/filter edits and invalidates its caches afterwards. */
+    async refresh(): Promise<void> {
+        if (!this.supportsRefresh || !this._comm.refresh) {
+            await this.updateBackendState();
+            return;
+        }
+
+        const before = await this._runBackendTask(
+            () => this._comm.getState(),
+            () => DATA_EXPLORER_DISCONNECTED_STATE,
+        );
+        const sortColumns = await this.getSchema(before.sort_keys.map((key) => key.column_index));
+        const names = new Map(
+            sortColumns.columns.map((col) => [col.column_index, col.column_name]),
+        );
+        if (!this.supportsRefresh) return;
+
+        // A driver may emit schema/data events as it rebuilds. Publish the final
+        // state once, after restoring the user's view of the dataset.
+        this._refreshing = true;
+        let rebuilt = false;
+        try {
+            await this._comm.refresh();
+            rebuilt = true;
+            if (this.supportsRefresh && (before.sort_keys.length || before.row_filters.length)) {
+                await this._restoreView(before, names);
+            }
+        } finally {
+            this._refreshing = false;
+            if (rebuilt && this.supportsRefresh) {
+                // Do not reuse a state request issued against the old view.
+                while (this._backendPromise) {
+                    await this._backendPromise.catch(() => undefined);
+                }
+                await this.updateBackendState();
+            }
+        }
+    }
+
+    private async _restoreView(before: BackendState, names: Map<number, string>): Promise<void> {
+        const required = new Set(names.values());
+        for (const filter of before.row_filters) {
+            if (filter.column_schema) required.add(filter.column_schema.column_name);
+        }
+
+        const columns = new Map<string, ColumnSchema>();
+        if (required.size) {
+            const state = await this._comm.getState();
+            const count = state.table_unfiltered_shape.num_columns;
+            // Avoid requesting a wide schema in a single message.
+            for (
+                let start = 0;
+                start < count && required.size && this.supportsRefresh;
+                start += 256
+            ) {
+                const indices = Array.from(
+                    { length: Math.min(256, count - start) },
+                    (_, i) => start + i,
+                );
+                for (const column of (await this.getSchema(indices)).columns) {
+                    if (required.delete(column.column_name))
+                        columns.set(column.column_name, column);
+                }
+            }
+        }
+
+        const keys: ColumnSortKey[] = [];
+        for (const key of before.sort_keys) {
+            const name = names.get(key.column_index);
+            const column = name === undefined ? undefined : columns.get(name);
+            if (column) keys.push({ ...key, column_index: column.column_index });
+        }
+        if (before.sort_keys.length) await this.setSortColumns(keys);
+        if (!before.row_filters.length) return;
+
+        const filters = before.row_filters.map((filter): RowFilter => {
+            if (!filter.column_schema) return filter;
+            const column = columns.get(filter.column_schema.column_name);
+            if (!column) {
+                return {
+                    ...filter,
+                    is_valid: false,
+                    error_message: vscode.l10n.t('Column was removed'),
+                };
+            }
+            const restored = { ...filter, column_schema: column };
+            delete restored.is_valid;
+            delete restored.error_message;
+            return restored;
+        });
+        try {
+            await this.setRowFilters(filters);
+        } catch (error) {
+            // A changed column type can invalidate the whole predicate. Keep
+            // the expressions editable without applying an incompatible filter.
+            const reason = getErrorMessage(error);
+            try {
+                await this.setRowFilters(
+                    filters.map((filter) => ({
+                        ...filter,
+                        is_valid: false,
+                        error_message: filter.error_message ?? reason,
+                    })),
+                );
+            } catch {
+                await this.setRowFilters([]);
+                throw error;
+            }
+        }
+    }
+
     /**
      * Force refresh of backend state
      */
@@ -285,7 +409,9 @@ export class DataExplorerClientInstance implements vscode.Disposable {
             this._cachedBackendState = await backendPromise;
 
             if (this._cachedBackendState.connected === false) {
-                this._status = DataExplorerClientStatus.Disconnected;
+                if (this.status !== DataExplorerClientStatus.Disconnected) {
+                    this._setStatus(DataExplorerClientStatus.Disconnected);
+                }
             }
 
             this._onDidUpdateBackendState.fire(this._cachedBackendState);
@@ -631,7 +757,12 @@ export class DataExplorerClientInstance implements vscode.Disposable {
             return await task();
         } finally {
             this._numPendingTasks -= 1;
-            if (this._numPendingTasks === 0 && !this._disposed && !this._closeNotified) {
+            if (
+                this._numPendingTasks === 0 &&
+                !this._disposed &&
+                !this._closeNotified &&
+                this.status !== DataExplorerClientStatus.Disconnected
+            ) {
                 this._setStatus(DataExplorerClientStatus.Idle);
             }
         }

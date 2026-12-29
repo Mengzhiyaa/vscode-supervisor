@@ -309,10 +309,9 @@
         {#if isSeparator(entry)}
             <div class="menu-separator" role="separator"></div>
         {:else}
-            {@const checkable = entry.checked !== undefined}
+            {const checkable = $derived(entry.checked !== undefined)}
             <button
-                class="menu-item"
-                class:checkable
+                class={['menu-item', { checkable }]}
                 disabled={entry.disabled}
                 type="button"
                 role={checkable ? 'menuitemcheckbox' : 'menuitem'}

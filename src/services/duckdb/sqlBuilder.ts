@@ -354,8 +354,11 @@ export function searchPredicate(column: ColumnSchema, search: FilterGlobalSearch
             tests.push(`isnan(${name})`);
         }
     }
-    if (type === ColumnDisplayType.Integer || type === ColumnDisplayType.Floating ||
-        type === ColumnDisplayType.Decimal) {
+    if (
+        type === ColumnDisplayType.Integer ||
+        type === ColumnDisplayType.Floating ||
+        type === ColumnDisplayType.Decimal
+    ) {
         const number = parseSearchNumber(search.term);
         if (number) {
             if (type === ColumnDisplayType.Integer && !number.decimals) {
@@ -364,17 +367,23 @@ export function searchPredicate(column: ColumnSchema, search: FilterGlobalSearch
             }
             let value = name;
             const format = search.format_options;
-            if (format && (type === ColumnDisplayType.Floating || type === ColumnDisplayType.Decimal)) {
-                const digits = (n: number) => Number.isInteger(n) && n >= 0 && n <= 38 ? n : 0;
-                value = `(CASE WHEN abs(${name}) >= 1e${digits(format.max_integral_digits)} THEN NULL ` +
+            if (
+                format &&
+                (type === ColumnDisplayType.Floating || type === ColumnDisplayType.Decimal)
+            ) {
+                const digits = (n: number) => (Number.isInteger(n) && n >= 0 && n <= 38 ? n : 0);
+                value =
+                    `(CASE WHEN abs(${name}) >= 1e${digits(format.max_integral_digits)} THEN NULL ` +
                     `WHEN abs(${name}) < 1 THEN round(${name}, ${digits(format.small_num_digits)}) ` +
                     `ELSE round(${name}, ${digits(format.large_num_digits)}) END)`;
             }
             const { lower, upper } = number;
-            tests.push(number.value === lower && number.value === upper
-                ? `${value} = ${number.value}`
-                : `(${value} ${number.value > 0 ? '>=' : '>'} ${lower} AND ` +
-                  `${value} ${number.value < 0 ? '<=' : '<'} ${upper})`);
+            tests.push(
+                number.value === lower && number.value === upper
+                    ? `${value} = ${number.value}`
+                    : `(${value} ${number.value > 0 ? '>=' : '>'} ${lower} AND ` +
+                          `${value} ${number.value < 0 ? '<=' : '<'} ${upper})`,
+            );
         }
     } else {
         tests.push(`contains(lower(CAST(${name} AS VARCHAR)), lower(${escapeValue(search.term)}))`);

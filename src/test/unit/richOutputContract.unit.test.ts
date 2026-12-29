@@ -462,17 +462,19 @@ suite('[Unit] P0 rich output and compatibility contracts', () => {
             buffers: [],
         });
 
-        assert.deepStrictEqual(received, [{
-            id: header.msg_id,
-            event_clock: 0,
-            parent_id: 'comm-open-1',
-            when: header.date,
-            type: LanguageRuntimeMessageType.CommClosed,
-            comm_id: 'data-explorer-1',
-            data: { reason: 'binding-changed' },
-            metadata: { reason: 'backend-closed' },
-            buffers: [],
-        }]);
+        assert.deepStrictEqual(received, [
+            {
+                id: header.msg_id,
+                event_clock: 0,
+                parent_id: 'comm-open-1',
+                when: header.date,
+                type: LanguageRuntimeMessageType.CommClosed,
+                comm_id: 'data-explorer-1',
+                data: { reason: 'binding-changed' },
+                metadata: { reason: 'backend-closed' },
+                buffers: [],
+            },
+        ]);
         listener.dispose();
         emitter.dispose();
     });

@@ -35,8 +35,7 @@
 </script>
 
 <li
-    class="history-completion-item"
-    class:selected
+    class={['history-completion-item', { selected }]}
     onclick={onSelected}
     onkeydown={(e) => e.key === 'Enter' && onSelected()}
     role="option"

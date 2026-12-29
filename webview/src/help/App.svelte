@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount } from 'svelte';
     import { getRpcConnection } from '$lib/rpc/client';
+    import HelpSearch from './HelpSearch.svelte';
     import ActionBarButton from '../shared/ActionBarButton.svelte';
     import ActionBarSeparator from '../shared/ActionBarSeparator.svelte';
     import ActionBarMenuButton from '../shared/ActionBarMenuButton.svelte';
@@ -24,6 +25,7 @@
     }
 
     interface HelpStateParams {
+        sessionId?: string;
         entry?: HelpEntryState;
         history: HistoryEntry[];
         canNavigateBackward: boolean;
@@ -37,6 +39,7 @@
 
     const connection = getRpcConnection();
 
+    let sessionId = $state<string>();
     let currentEntry = $state<HelpEntryState | undefined>(undefined);
     let history = $state<HistoryEntry[]>([]);
     let canNavigateBackward = $state(false);
@@ -283,6 +286,7 @@
     onMount(() => {
         const subscriptions = [
             connection.onNotification('help/state', (params: HelpStateParams) => {
+                sessionId = params.sessionId;
                 const previousUrl = currentEntry?.sourceUrl;
                 const previousEntryId = currentEntry?.entryId;
                 currentEntry = params.entry;
@@ -356,6 +360,34 @@
     function showWelcome(): void {
         connection.sendNotification('help/showWelcome', {});
     }
+
+    const resources = [
+        {
+            label: localize('help.docs', 'Positron Documentation'),
+            url: 'https://positron.posit.co/',
+        },
+        {
+            label: localize('help.tutorials', 'Positron Tutorials'),
+            url: 'https://positron.posit.co/tutorials.html',
+        },
+        {
+            label: localize('help.academy', 'Positron Courses on Posit Academy'),
+            url: 'https://pos.it/positron-academy',
+        },
+        {
+            label: localize('help.community', 'Positron Community Forum'),
+            url: 'https://github.com/posit-dev/positron/discussions',
+        },
+        {
+            label: localize('help.cheatsheets', 'Posit Cheat Sheets'),
+            url: 'https://posit.co/resources/cheatsheets/',
+        },
+        { label: localize('help.products', 'Posit Products'), url: 'https://posit.co/products/' },
+        {
+            label: localize('help.intro', 'R Introduction'),
+            url: 'https://cran.r-project.org/doc/manuals/r-release/R-intro.html',
+        },
+    ];
 
     function openExternal(url: string): void {
         connection.sendNotification('help/navigate', { entryId: currentEntry?.entryId, url });
@@ -443,6 +475,9 @@
                 tooltip={localize('help.home', 'Show help home')}
                 onclick={showWelcome}
             />
+            {#key sessionId}
+                <HelpSearch {sessionId} />
+            {/key}
         </div>
 
         <!-- Row 2: History dropdown + Find button -->
@@ -537,60 +572,19 @@
         {#if currentEntry?.isWelcome || !currentEntry}
             <div class="help-welcome-container">
                 <div class="welcome-content">
-                    <!-- Logo placeholder -->
-                    <div class="welcome-logo-text">Positron Help</div>
-
+                    <h1 class="welcome-logo-text">{localize('help.heading', 'Positron Help')}</h1>
                     <ul class="welcome-links">
-                        <li>
-                            <a
-                                href="https://positron.posit.co/"
-                                onclick={(e) => {
-                                    e.preventDefault();
-                                    openExternal('https://positron.posit.co/');
-                                }}>Positron Documentation</a
-                            >
-                        </li>
-                        <li>
-                            <a
-                                href="https://github.com/posit-dev/positron/discussions"
-                                onclick={(e) => {
-                                    e.preventDefault();
-                                    openExternal(
-                                        'https://github.com/posit-dev/positron/discussions',
-                                    );
-                                }}>Positron Community Forum</a
-                            >
-                        </li>
-                        <li class="link-spacer"></li>
-                        <li>
-                            <a
-                                href="https://posit.co/resources/cheatsheets/"
-                                onclick={(e) => {
-                                    e.preventDefault();
-                                    openExternal('https://posit.co/resources/cheatsheets/');
-                                }}>Posit Cheat Sheets</a
-                            >
-                        </li>
-                        <li>
-                            <a
-                                href="https://posit.co/products/"
-                                onclick={(e) => {
-                                    e.preventDefault();
-                                    openExternal('https://posit.co/products/');
-                                }}>Posit Products</a
-                            >
-                        </li>
-                        <li>
-                            <a
-                                href="https://cran.r-project.org/doc/manuals/r-release/R-intro.html"
-                                onclick={(e) => {
-                                    e.preventDefault();
-                                    openExternal(
-                                        'https://cran.r-project.org/doc/manuals/r-release/R-intro.html',
-                                    );
-                                }}>R Introduction</a
-                            >
-                        </li>
+                        {#each resources as resource, index}
+                            <li class={{ 'link-spacer': index === 4 }}>
+                                <a
+                                    href={resource.url}
+                                    onclick={(event) => {
+                                        event.preventDefault();
+                                        openExternal(resource.url);
+                                    }}>{resource.label}</a
+                                >
+                            </li>
+                        {/each}
                     </ul>
                 </div>
             </div>
@@ -623,7 +617,7 @@
 </div>
 
 {#if contextMenu}
-    {@const selection = contextMenu.selection}
+    {const selection = $derived(contextMenu.selection)}
     <ContextMenu
         anchorEl={iframeEl}
         anchorPoint={contextMenu}
@@ -812,10 +806,13 @@
     .help-welcome-container {
         display: flex;
         flex-direction: column;
-        justify-content: center;
+        justify-content: safe center;
         align-items: center;
         width: 100%;
         height: 100%;
+        overflow: auto;
+        box-sizing: border-box;
+        padding: 14px;
         background: var(--vscode-editor-background);
     }
 
@@ -827,11 +824,10 @@
     }
 
     .welcome-logo-text {
-        font-size: 48px;
-        font-weight: 300;
+        font-size: clamp(22px, 9vw, 42px);
+        font-weight: 400;
         color: var(--vscode-foreground);
-        margin-bottom: 2em;
-        opacity: 0.7;
+        margin: 0 0 0.65em;
     }
 
     .welcome-links {
@@ -846,7 +842,7 @@
     }
 
     .welcome-links li.link-spacer {
-        height: 12px;
+        margin-top: 12px;
     }
 
     .welcome-links a {

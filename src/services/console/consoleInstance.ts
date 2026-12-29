@@ -2100,7 +2100,9 @@ export class PositronConsoleInstance implements IPositronConsoleInstance {
             message.traceback || [],
         );
         this._executionHistoryService?.markInputFailed(
-            this.sessionId, this._runtimeMetadata.languageId, message.parent_id,
+            this.sessionId,
+            this._runtimeMetadata.languageId,
+            message.parent_id,
         );
         this._executionHistoryService?.recordExecutionError(
             this.sessionId,

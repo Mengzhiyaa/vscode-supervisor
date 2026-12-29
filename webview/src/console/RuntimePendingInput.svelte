@@ -16,8 +16,7 @@
 </script>
 
 <div
-    class="pending-input"
-    class:submitting={runtimeItemPendingInput.submitting}
+    class={['pending-input', { submitting: runtimeItemPendingInput.submitting }]}
     aria-label={runtimeItemPendingInput.submitting
         ? localize('console.submittingCode', 'Submitting code')
         : undefined}

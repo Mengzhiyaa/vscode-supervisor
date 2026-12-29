@@ -121,7 +121,15 @@ export class ConnectionsTreeProvider
                     : vscode.TreeItemCollapsibleState.None,
             );
             item.id = `connection:${node.connection.id}`;
-            item.description = [node.connection.metadata.type, node.connection.metadata.host]
+            const workspaceOnly =
+                node.connection.sessionId === 'profile' &&
+                this._connections.profileStore.getProfile(node.connection.clientId)?.scope ===
+                    'workspace';
+            item.description = [
+                node.connection.metadata.type,
+                node.connection.metadata.host,
+                workspaceOnly ? vscode.l10n.t('This workspace') : undefined,
+            ]
                 .filter(Boolean)
                 .join(' · ');
             item.tooltip = [
@@ -347,8 +355,21 @@ export class ConnectionsTreeProvider
         if (!connectionName) {
             return;
         }
+        let scope: 'global' | 'workspace' = 'global';
+        if (vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders?.length) {
+            const location = await vscode.window.showQuickPick(
+                [
+                    { label: vscode.l10n.t('All workspaces'), scope: 'global' as const },
+                    { label: vscode.l10n.t('This workspace'), scope: 'workspace' as const },
+                ],
+                { title: vscode.l10n.t('Where should this connection be available?') },
+            );
+            if (!location) return;
+            scope = location.scope;
+        }
         await this._connections.addUpdateProfile({
             id: randomUUID(),
+            scope,
             createdAt: Date.now(),
             driverId: driverPick.driver.id,
             connectionName,
