@@ -5,6 +5,7 @@
 
 import {
     ColumnDisplayType,
+    FilterComparisonOp,
     type FilterGlobalSearch,
     parseSearchNumber,
     searchesMissingValues,
@@ -45,6 +46,28 @@ export function escapeIdentifier(name: string): string {
  */
 export function escapeValue(value: string): string {
     return `'${value.replace(/'/g, "''")}'`;
+}
+
+const COMPARISON_OPS: ReadonlySet<string> = new Set(Object.values(FilterComparisonOp));
+
+/** Validates a comparison operator coming from the (untrusted) wire protocol. */
+export function validatedComparisonOp(op: string): string {
+    if (!COMPARISON_OPS.has(op)) {
+        throw new Error(`Unsupported filter comparison operator: ${JSON.stringify(op)}`);
+    }
+    return op;
+}
+
+/** Validates a LIMIT/OFFSET/count value before it is interpolated into SQL. */
+export function assertSafeRowInt(value: number, label: string): number {
+    if (!Number.isSafeInteger(value) || value < 0) {
+        throw new Error(`Invalid ${label}: ${value}`);
+    }
+    return value;
+}
+
+export function sqlLimitOffset(limit: number, offset: number): string {
+    return `LIMIT ${assertSafeRowInt(limit, 'LIMIT')} OFFSET ${assertSafeRowInt(offset, 'OFFSET')}`;
 }
 
 // ============================================================================
@@ -97,7 +120,7 @@ function filterToSql(filter: RowFilter): string {
             if (!params) {
                 return '';
             }
-            return `${col} ${params.op} ${escapeValue(params.value)}`;
+            return `${col} ${validatedComparisonOp(params.op)} ${escapeValue(params.value)}`;
         }
         case RowFilterType.Between: {
             const params = filter.params as FilterBetween;
@@ -233,7 +256,7 @@ export function buildSelectQuery(
         if ('first_index' in sel && 'last_index' in sel) {
             const range = sel as DataSelectionRange;
             const count = range.last_index - range.first_index + 1;
-            limitOffset = `LIMIT ${count} OFFSET ${range.first_index}`;
+            limitOffset = sqlLimitOffset(count, range.first_index);
         }
     }
 
@@ -280,11 +303,13 @@ export function buildExportQuery(
             if (!col) {
                 return `SELECT * FROM ${escapeIdentifier(tableName)} LIMIT 0`;
             }
-            return `SELECT ${escapeIdentifier(col.column_name)} FROM ${escapeIdentifier(tableName)} ${where} ${orderBy} LIMIT 1 OFFSET ${cell.row_index}`;
+            return `SELECT ${escapeIdentifier(col.column_name)} FROM ${escapeIdentifier(tableName)} ${where} ${orderBy} ${sqlLimitOffset(1, cell.row_index)}`;
         }
         case TableSelectionKind.CellRange: {
             const range = selection.selection as DataSelectionCellRange;
             const cols = [];
+            assertSafeRowInt(range.first_column_index, 'column index');
+            assertSafeRowInt(range.last_column_index, 'column index');
             for (let i = range.first_column_index; i <= range.last_column_index; i++) {
                 if (schema[i]) {
                     cols.push(escapeIdentifier(schema[i].column_name));
@@ -292,11 +317,13 @@ export function buildExportQuery(
             }
             const colList = cols.length > 0 ? cols.join(', ') : '*';
             const rowCount = range.last_row_index - range.first_row_index + 1;
-            return `SELECT ${colList} FROM ${escapeIdentifier(tableName)} ${where} ${orderBy} LIMIT ${rowCount} OFFSET ${range.first_row_index}`;
+            return `SELECT ${colList} FROM ${escapeIdentifier(tableName)} ${where} ${orderBy} ${sqlLimitOffset(rowCount, range.first_row_index)}`;
         }
         case TableSelectionKind.ColumnRange: {
             const range = selection.selection as DataSelectionColumnRange;
             const cols = [];
+            assertSafeRowInt(range.first_index, 'column index');
+            assertSafeRowInt(range.last_index, 'column index');
             for (let i = range.first_index; i <= range.last_index; i++) {
                 if (schema[i]) {
                     cols.push(escapeIdentifier(schema[i].column_name));
@@ -308,7 +335,7 @@ export function buildExportQuery(
         case TableSelectionKind.RowRange: {
             const range = selection.selection as DataSelectionColumnRange;
             const rowCount = range.last_index - range.first_index + 1;
-            return `SELECT * FROM ${escapeIdentifier(tableName)} ${where} ${orderBy} LIMIT ${rowCount} OFFSET ${range.first_index}`;
+            return `SELECT * FROM ${escapeIdentifier(tableName)} ${where} ${orderBy} ${sqlLimitOffset(rowCount, range.first_index)}`;
         }
         default:
             return `SELECT * FROM ${escapeIdentifier(tableName)} ${where} ${orderBy}`;

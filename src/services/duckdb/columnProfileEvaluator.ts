@@ -3,7 +3,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { DuckDBInstance } from './duckdbInstance';
-import { escapeIdentifier as quoteIdentifier } from './sqlBuilder';
+import {
+    assertSafeRowInt,
+    escapeIdentifier as quoteIdentifier,
+    sqlLimitOffset,
+} from './sqlBuilder';
 import { formatFloat, formatNumericStat } from './valueFormatting';
 import {
     ColumnSchema,
@@ -285,7 +289,7 @@ class DuckDBColumnProfiles {
         const offset = Math.min(n - 1, Math.max(0, Math.floor(q * (n - 1))));
         const rows = await this.client.runQuery(
             `SELECT CAST(${quotedName} AS VARCHAR) AS v FROM ${await this._relation()}${this._wherePlus(`${quotedName} IS NOT NULL`)} ` +
-                `ORDER BY ${quotedName} LIMIT 1 OFFSET ${offset}`,
+                `ORDER BY ${quotedName} ${sqlLimitOffset(1, offset)}`,
         );
         const value = rows[0]?.v;
         return value === null ? undefined : value;
@@ -299,7 +303,7 @@ class DuckDBColumnProfiles {
         const rows = await this.client.runQuery(
             `SELECT CAST(${quotedName} AS VARCHAR) AS value, count(*) AS freq FROM ${await this._relation()}` +
                 `${this._wherePlus(`${quotedName} IS NOT NULL`)} GROUP BY ${quotedName} ` +
-                `ORDER BY freq DESC, ${quotedName} ASC LIMIT ${limit}`,
+                `ORDER BY freq DESC, ${quotedName} ASC ${sqlLimitOffset(limit, 0).replace(' OFFSET 0', '')}`,
         );
         const values: string[] = [];
         const counts: number[] = [];

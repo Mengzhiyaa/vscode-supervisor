@@ -190,7 +190,11 @@ export class VariablesViewProvider extends BaseWebviewProvider {
         this._sendVariablesInstanceUpdate(instance);
 
         // Trigger refresh to populate data when instance is ready
-        void instance.requestRefresh().catch(() => undefined);
+        void instance.requestRefresh().catch((error) => {
+            this._outputChannel.warn(
+                `[VariablesProvider] Initial refresh failed for ${sessionId}: ${getErrorMessage(error)}`,
+            );
+        });
     }
 
     private _handleVariablesInstanceStopped(instance: IPositronVariablesInstance): void {

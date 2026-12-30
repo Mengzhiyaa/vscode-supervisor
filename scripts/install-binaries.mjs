@@ -7,7 +7,7 @@ import path from 'path';
 import process from 'process';
 import { execFileSync } from 'child_process';
 import { pipeline } from 'stream/promises';
-import { extractZipBinary } from './extract-zip-binary.cjs';
+import { extractZipBinary, extractZipLicense } from './extract-zip-binary.cjs';
 import { fileURLToPath } from 'url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -143,21 +143,32 @@ function download(url, destination) {
             }
 
             const protocol = currentUrl.startsWith('https') ? https : http;
-            protocol.get(currentUrl, (response) => {
-                if (response.statusCode && response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
-                    response.resume();
-                    request(response.headers.location, redirectCount + 1);
-                    return;
-                }
+            protocol
+                .get(currentUrl, (response) => {
+                    if (
+                        response.statusCode &&
+                        response.statusCode >= 300 &&
+                        response.statusCode < 400 &&
+                        response.headers.location
+                    ) {
+                        response.resume();
+                        request(response.headers.location, redirectCount + 1);
+                        return;
+                    }
 
-                if (response.statusCode !== 200) {
-                    response.resume();
-                    reject(new Error(`Download failed for ${currentUrl}: HTTP ${response.statusCode}`));
-                    return;
-                }
+                    if (response.statusCode !== 200) {
+                        response.resume();
+                        reject(
+                            new Error(
+                                `Download failed for ${currentUrl}: HTTP ${response.statusCode}`,
+                            ),
+                        );
+                        return;
+                    }
 
-                pipeline(response, fs.createWriteStream(destination)).then(resolve, reject);
-            }).on('error', reject);
+                    pipeline(response, fs.createWriteStream(destination)).then(resolve, reject);
+                })
+                .on('error', reject);
         };
 
         request(url, 0);
@@ -186,9 +197,12 @@ async function installKallichore(platform) {
             installDir,
             `.install-${process.pid}-${Date.now()}-${executableName}`,
         );
+        const stagedLicense = path.join(tempDir, `.install-${process.pid}-${Date.now()}-LICENSE`);
+        let licenseFileName;
         let reportedVersion = version;
         try {
             await extractZipBinary(archivePath, executableName, staged);
+            licenseFileName = await extractZipLicense(archivePath, stagedLicense);
             if (process.platform !== 'win32') {
                 fs.chmodSync(staged, 0o755);
             }
@@ -209,7 +223,7 @@ async function installKallichore(platform) {
             } else {
                 console.log(
                     `Skipping runtime version check for cross-target ${platform} ` +
-                    `on ${detectHostPlatform()}; archive checksum is verified`,
+                        `on ${detectHostPlatform()}; archive checksum is verified`,
                 );
             }
 
@@ -217,8 +231,26 @@ async function installKallichore(platform) {
                 fs.unlinkSync(destination);
             }
             fs.renameSync(staged, destination);
+
+            // Keep the release archive's license next to the binary so it is
+            // bundled into platform VSIXes (runtime installs do the same).
+            if (licenseFileName && fs.existsSync(stagedLicense)) {
+                const licenseDest = path.join(installDir, licenseFileName);
+                if (
+                    !path.resolve(licenseDest).startsWith(`${path.resolve(installDir)}${path.sep}`)
+                ) {
+                    throw new Error(
+                        `Refusing to install license outside install dir: ${licenseFileName}`,
+                    );
+                }
+                fs.copyFileSync(stagedLicense, licenseDest);
+                console.log(`Retained license file ${licenseDest}`);
+            } else {
+                console.warn(`Warning: no license file found in ${archiveFile}`);
+            }
         } finally {
             fs.rmSync(staged, { force: true });
+            fs.rmSync(stagedLicense, { force: true });
         }
 
         console.log(`Installed ${destination} (${reportedVersion})`);
@@ -238,15 +270,17 @@ async function main() {
             return;
         } catch (error) {
             lastError = error;
-            console.error(`Attempt ${attempt}/${retries} failed: ${error instanceof Error ? error.message : String(error)}`);
+            console.error(
+                `Attempt ${attempt}/${retries} failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
         }
     }
 
     throw lastError;
 }
 
-const isMainModule = process.argv[1] &&
-    path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMainModule =
+    process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMainModule) {
     await main();

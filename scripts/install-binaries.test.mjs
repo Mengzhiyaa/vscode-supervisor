@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import JSZip from 'jszip';
-import { extractZipBinary } from './extract-zip-binary.cjs';
+import { extractZipBinary, extractZipLicense } from './extract-zip-binary.cjs';
 import { canExecuteTargetPlatform, normalizePlatform } from './install-binaries.mjs';
 
 test('normalizes workflow and Node platform aliases', () => {
@@ -54,4 +54,41 @@ test('rejects a ZIP missing the requested executable before writing a staged fil
         /kcserver in kallichore.zip/,
     );
     assert.equal(fs.existsSync(staged), false);
+});
+
+test('extracts the license file shipped in the archive', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supervisor-zip-license-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const archive = path.join(dir, 'kallichore.zip');
+    const staged = path.join(dir, '.install-kcserver');
+    const stagedLicense = path.join(dir, '.install-LICENSE');
+    const zip = new JSZip();
+    zip.file('kcserver', 'binary');
+    zip.file('LICENSE', 'Apache-2.0 text');
+    fs.writeFileSync(
+        archive,
+        await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }),
+    );
+
+    assert.equal(await extractZipLicense(archive, stagedLicense), 'LICENSE');
+    assert.equal(fs.readFileSync(stagedLicense, 'utf8'), 'Apache-2.0 text');
+    assert.equal(fs.existsSync(staged), false);
+});
+
+test('matches nested and suffixed license names, returns null when absent', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supervisor-zip-license-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const archive = path.join(dir, 'kallichore.zip');
+    const stagedLicense = path.join(dir, '.install-LICENSE');
+    const zip = new JSZip();
+    zip.file('bin/kcserver', 'binary');
+    zip.file('docs/License.txt', 'license text');
+    fs.writeFileSync(archive, await zip.generateAsync({ type: 'nodebuffer' }));
+    assert.equal(await extractZipLicense(archive, stagedLicense), 'License.txt');
+
+    const bare = path.join(dir, 'bare.zip');
+    const zip2 = new JSZip();
+    zip2.file('kcserver', 'binary');
+    fs.writeFileSync(bare, await zip2.generateAsync({ type: 'nodebuffer' }));
+    assert.equal(await extractZipLicense(bare, stagedLicense), null);
 });

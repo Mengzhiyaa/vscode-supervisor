@@ -1,6 +1,6 @@
 import { getErrorMessage } from '../../shared/errors';
 import { createHash, randomUUID } from 'crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
+import { mkdir, open, readFile, readdir, rename, rm, writeFile } from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { SerializedConsoleState } from '../../shared/consoleState';
@@ -84,6 +84,7 @@ export class ConsoleRecoveryFileStore {
             return;
         }
         await mkdir(this._sessionsRoot(), { recursive: true });
+        await this._sweepStaleTemporaries();
 
         try {
             const parsed = JSON.parse(
@@ -334,10 +335,55 @@ export class ConsoleRecoveryFileStore {
         const temporary = `${target}.${randomUUID()}.tmp`;
         try {
             await writeFile(temporary, contents, 'utf8');
+            // fsync the file before rename so a crash cannot leave an empty
+            // target after rename; fsync the directory after so the rename
+            // itself is durable. Best-effort on platforms without dir fsync.
+            try {
+                const handle = await open(temporary, 'r');
+                try {
+                    await handle.sync();
+                } finally {
+                    await handle.close();
+                }
+            } catch {
+                /* fsync unsupported */
+            }
             await rename(temporary, target);
+            try {
+                const dirHandle = await open(path.dirname(target), 'r');
+                try {
+                    await dirHandle.sync();
+                } finally {
+                    await dirHandle.close();
+                }
+            } catch {
+                /* directory fsync unsupported (e.g. Windows) */
+            }
         } finally {
             await rm(temporary, { force: true }).catch(() => undefined);
         }
+    }
+
+    /** Removes `.tmp` files orphaned by a crash between write and rename. */
+    private async _sweepStaleTemporaries(): Promise<void> {
+        const sweep = async (dir: string): Promise<void> => {
+            let entries;
+            try {
+                entries = await readdir(dir, { withFileTypes: true });
+            } catch {
+                return;
+            }
+            await Promise.all(
+                entries.map(async (e) => {
+                    const full = path.join(dir, e.name);
+                    if (e.isDirectory()) {return sweep(full);}
+                    if (e.isFile() && e.name.endsWith('.tmp')) {
+                        await rm(full, { force: true }).catch(() => undefined);
+                    }
+                }),
+            );
+        };
+        await sweep(this._root!);
     }
 
     private _manifestPath(): string {

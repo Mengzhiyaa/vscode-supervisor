@@ -104,7 +104,7 @@ export class PositronPreviewService implements vscode.Disposable {
     }
 
     private _setViewerCleared(cleared: boolean): void {
-        if (this._viewerCleared === cleared) return;
+        if (this._viewerCleared === cleared) {return;}
         this._viewerCleared = cleared;
         this._viewerStateWrites = this._viewerStateWrites
             .then(async () => {
@@ -137,7 +137,11 @@ export class PositronPreviewService implements vscode.Disposable {
                 plots.forEach((plot) => this._retainPlotProxy(plot));
             }),
             this._sessionManager.onDidReceiveRuntimeEvent((runtimeEvent) => {
-                void this._handleRuntimeEvent(runtimeEvent);
+                void this._handleRuntimeEvent(runtimeEvent).catch((error) => {
+                    this._outputChannel.warn(
+                        `[PositronPreviewService] Failed to handle runtime preview event: ${getErrorMessage(error)}`,
+                    );
+                });
             }),
             this._sessionManager.onDidChangeRuntimeState(() => {
                 this._onDidChangePreviewInterruptStateEmitter.fire();

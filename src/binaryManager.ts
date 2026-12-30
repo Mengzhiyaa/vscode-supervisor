@@ -12,9 +12,15 @@ import * as os from 'os';
 import * as path from 'path';
 import * as https from 'https';
 import * as http from 'http';
-import { execFileSync } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
+import { createHash } from 'crypto';
 import { pipeline } from 'stream/promises';
-import { extractZipBinary } from '../scripts/extract-zip-binary.cjs';
+import { promisify } from 'util';
+import {
+    extractZipBinary,
+    extractZipLicense,
+    isLicenseFileName,
+} from '../scripts/extract-zip-binary.cjs';
 import * as vscode from 'vscode';
 import { type BinaryDefinition, type IBinaryProvider } from './api';
 
@@ -25,6 +31,9 @@ import { type BinaryDefinition, type IBinaryProvider } from './api';
 const BINARY_VERSION_STATE_KEY = 'supervisor.binaryManager.installedVersions';
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 const MAX_REDIRECTS = 3;
+/** Hosts a release download may be redirected to (GitHub release assets). */
+const ALLOWED_DOWNLOAD_HOSTS = new Set(['github.com', 'objects.githubusercontent.com']);
+const execFileAsync = promisify(execFile);
 
 const isWindows = os.platform() === 'win32';
 
@@ -49,6 +58,8 @@ interface BinaryDownloadInfo {
 interface ResolvedBinaryDefinition {
     definition: BinaryDefinition;
     version?: string;
+    /** `sha256:<hex>` expected archive digest keyed by platform, when declared. */
+    checksums?: Record<string, string>;
 }
 
 function resolveInstallDir(extensionPath: string, installDir: string): string {
@@ -65,11 +76,45 @@ function getBundledBinaryVersions(extensionPath: string): Record<string, string>
     return deps as Record<string, string>;
 }
 
+function getBundledBinaryChecksums(extensionPath: string): Record<string, Record<string, string>> {
+    const pkgPath = path.join(extensionPath, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+    return (pkg?.positron?.binaryChecksums ?? {}) as Record<string, Record<string, string>>;
+}
+
+/** Expected `sha256:<hex>` digest for an archive, or undefined when the
+ *  manifest declares none (language-provided binaries). */
+export function getExpectedChecksum(
+    checksums: Readonly<Record<string, string>> | undefined,
+    platform: string,
+): string | undefined {
+    return checksums?.[platform];
+}
+
+export async function verifyChecksum(filePath: string, expectedDigest: string): Promise<void> {
+    const separator = expectedDigest.indexOf(':');
+    const algorithm = separator >= 0 ? expectedDigest.slice(0, separator) : '';
+    const expected = separator >= 0 ? expectedDigest.slice(separator + 1) : '';
+    if (algorithm !== 'sha256' || !expected) {
+        throw new Error(`Unsupported checksum '${expectedDigest}' for ${path.basename(filePath)}`);
+    }
+    const hash = createHash(algorithm);
+    // Streamed hashing keeps memory bounded regardless of archive size.
+    await pipeline(fs.createReadStream(filePath), hash as never);
+    const actual = hash.digest('hex');
+    if (actual !== expected.toLowerCase()) {
+        throw new Error(
+            `Checksum mismatch for ${path.basename(filePath)}: expected ${expected}, got ${actual}`,
+        );
+    }
+}
+
 function getBinaryDefs(
     extensionPath: string,
     binaryProviders: ReadonlyArray<IBinaryProvider>,
 ): Record<string, ResolvedBinaryDefinition> {
     const bundledVersions = getBundledBinaryVersions(extensionPath);
+    const bundledChecksums = getBundledBinaryChecksums(extensionPath);
     const defs: Record<string, ResolvedBinaryDefinition> = {
         kallichore: {
             definition: {
@@ -79,6 +124,7 @@ function getBinaryDefs(
                 installDir: 'resources/kallichore',
             },
             version: bundledVersions.kallichore,
+            checksums: bundledChecksums.kallichore,
         },
     };
 
@@ -87,6 +133,7 @@ function getBinaryDefs(
             defs[name] = {
                 definition,
                 version: definition.version ?? bundledVersions[name],
+                checksums: bundledChecksums[name],
             };
         }
     }
@@ -186,8 +233,22 @@ function download(
             }
 
             currentUrl = nextUrl;
-            const proto = nextUrl.startsWith('https') ? https : http;
-            const requestRef = proto.get(nextUrl, (response) => {
+            let parsed: URL;
+            try {
+                parsed = new URL(nextUrl);
+            } catch {
+                fail(new Error(`Invalid download URL: ${nextUrl}`));
+                return;
+            }
+            if (parsed.protocol !== 'https:') {
+                fail(new Error(`Refusing non-HTTPS download URL: ${nextUrl}`));
+                return;
+            }
+            if (!ALLOWED_DOWNLOAD_HOSTS.has(parsed.hostname.toLowerCase())) {
+                fail(new Error(`Refusing download from unexpected host: ${parsed.hostname}`));
+                return;
+            }
+            const requestRef = https.get(nextUrl, (response) => {
                 if (
                     response.statusCode &&
                     response.statusCode >= 300 &&
@@ -195,7 +256,15 @@ function download(
                     response.headers.location
                 ) {
                     response.resume();
-                    request(response.headers.location, redirectCount + 1);
+                    // Resolve relative Location headers against the current URL.
+                    let redirected: string;
+                    try {
+                        redirected = new URL(response.headers.location, currentUrl).toString();
+                    } catch {
+                        fail(new Error(`Invalid redirect Location: ${response.headers.location}`));
+                        return;
+                    }
+                    request(redirected, redirectCount + 1);
                     return;
                 }
 
@@ -250,23 +319,69 @@ function findBinary(dir: string, binaryName: string): string | null {
     return null;
 }
 
-function resolveInstalledVersion(binaryPath: string): string | undefined {
+/** License file shipped next to the binary in a tar.gz archive, if any. */
+export function findLicenseFile(dir: string): string | null {
+    let entries: fs.Dirent[];
     try {
-        const stdout = execFileSync(binaryPath, ['--version'], {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+        return null;
+    }
+    for (const entry of entries) {
+        if (entry.isFile() && isLicenseFileName(entry.name)) {
+            return path.join(dir, entry.name);
+        }
+    }
+    for (const entry of entries) {
+        if (entry.isDirectory()) {
+            const found = findLicenseFile(path.join(dir, entry.name));
+            if (found) {
+                return found;
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * Copies the staged license next to the installed binary, preserving the
+ * file name it had in the release archive (e.g. `LICENSE`). Returns the
+ * installed file name, or undefined when no license was staged.
+ */
+export function retainLicenseFile(
+    stagedLicensePath: string | undefined,
+    licenseFileName: string | undefined,
+    installDir: string,
+): string | undefined {
+    if (!stagedLicensePath || !licenseFileName || !fs.existsSync(stagedLicensePath)) {
+        return undefined;
+    }
+    const dest = path.join(installDir, licenseFileName);
+    // Basenames from archives must never escape the install dir (zip-slip guard).
+    if (!path.resolve(dest).startsWith(`${path.resolve(installDir)}${path.sep}`)) {
+        throw new Error(`Refusing to install license outside install dir: ${licenseFileName}`);
+    }
+    fs.copyFileSync(stagedLicensePath, dest);
+    return licenseFileName;
+}
+
+export function parseBinaryVersionOutput(output: string): string | undefined {
+    const trimmed = output.trim();
+    if (!trimmed) {
+        return undefined;
+    }
+    // Handles outputs like "Ark 0.1.227" or "kcserver 0.1.63".
+    return trimmed.match(/\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b/)?.[1];
+}
+
+async function resolveInstalledVersion(binaryPath: string): Promise<string | undefined> {
+    try {
+        const { stdout } = await execFileAsync(binaryPath, ['--version'], {
             encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'pipe'],
             timeout: 5000,
             windowsHide: true,
         });
-
-        const output = stdout.trim();
-        if (!output) {
-            return undefined;
-        }
-
-        // Handles outputs like "Ark 0.1.227" or "kcserver 0.1.63".
-        const match = output.match(/\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b/);
-        return match?.[1];
+        return parseBinaryVersionOutput(stdout);
     } catch {
         return undefined;
     }
@@ -296,6 +411,7 @@ async function installBinary(
     extensionPath: string,
     log: vscode.LogOutputChannel,
     progress: vscode.Progress<{ message?: string; increment?: number }>,
+    checksums?: Record<string, string>,
 ): Promise<void> {
     const downloadInfo = getDownloadInfo(def, version, basePlatform, extensionPath);
     const { platform, archiveFile, downloadUrl, installDir, destPath } = downloadInfo;
@@ -318,6 +434,16 @@ async function installBinary(
             });
         });
 
+        const expectedChecksum = getExpectedChecksum(checksums, platform);
+        if (expectedChecksum) {
+            await verifyChecksum(archivePath, expectedChecksum);
+            log.info(`[BinaryManager] Verified checksum for ${archiveFile}`);
+        } else {
+            log.warn(
+                `[BinaryManager] No checksum declared for ${name} (${platform}); skipping archive verification`,
+            );
+        }
+
         progress.report({ message: `Extracting ${name}...` });
 
         // Stage and verify the new executable before replacing the active one.
@@ -326,6 +452,11 @@ async function installBinary(
             installDir,
             `.install-${process.pid}-${Date.now()}-${def.binaryName}`,
         );
+        const stagedLicensePath = path.join(
+            tmpDir,
+            `.install-${process.pid}-${Date.now()}-LICENSE`,
+        );
+        let licenseFileName: string | undefined;
         try {
             if (def.archiveType === 'tar.gz') {
                 const extractDir = path.join(tmpDir, 'extracted');
@@ -336,14 +467,21 @@ async function installBinary(
                     throw new Error(`Could not find ${def.binaryName} in ${archiveFile}`);
                 }
                 fs.copyFileSync(binaryPath, stagedPath);
+                const licensePath = findLicenseFile(extractDir);
+                if (licensePath) {
+                    fs.copyFileSync(licensePath, stagedLicensePath);
+                    licenseFileName = path.basename(licensePath);
+                }
             } else {
                 await extractZipBinary(archivePath, def.binaryName, stagedPath);
+                licenseFileName =
+                    (await extractZipLicense(archivePath, stagedLicensePath)) ?? undefined;
             }
             if (!isWindows) {
                 fs.chmodSync(stagedPath, 0o755);
             }
 
-            const installedVersion = resolveInstalledVersion(stagedPath);
+            const installedVersion = await resolveInstalledVersion(stagedPath);
             if (!isBinaryVersionCompatible(def, installedVersion, version)) {
                 throw new Error(
                     `Downloaded ${name} reported version ${installedVersion ?? 'unknown'}; ` +
@@ -357,8 +495,22 @@ async function installBinary(
                 fs.unlinkSync(destPath);
             }
             fs.renameSync(stagedPath, destPath);
+
+            // Retain the release archive's license next to the binary, but
+            // only once the binary itself is verified and installed.
+            const retainedLicense = retainLicenseFile(
+                stagedLicensePath,
+                licenseFileName,
+                installDir,
+            );
+            if (retainedLicense) {
+                log.info(`[BinaryManager] Retained license file ${retainedLicense} for ${name}`);
+            } else {
+                log.warn(`[BinaryManager] No license file found in ${archiveFile} for ${name}`);
+            }
         } finally {
             fs.rmSync(stagedPath, { force: true });
+            fs.rmSync(stagedLicensePath, { force: true });
         }
 
         const size = (fs.statSync(destPath).size / 1024 / 1024).toFixed(2);
@@ -414,7 +566,7 @@ export async function ensureBinaries(
             continue;
         }
 
-        const detectedVersion = resolveInstalledVersion(binaryPath);
+        const detectedVersion = await resolveInstalledVersion(binaryPath);
         let installedVersion = detectedVersion ?? installedVersions[name];
 
         if (detectedVersion && installedVersions[name] !== detectedVersion) {
@@ -484,6 +636,7 @@ export async function ensureBinaries(
                         context.extensionPath,
                         log,
                         progress,
+                        resolvedDef.checksums,
                     );
 
                     // Update version cache

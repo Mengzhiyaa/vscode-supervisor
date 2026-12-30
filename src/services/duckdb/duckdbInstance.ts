@@ -252,8 +252,16 @@ export class DuckDBInstance {
         } catch (error) {
             this._conn = undefined;
             this._db = undefined;
+            const failedWorker = this._worker;
             this._worker = undefined;
-            await db.terminate().catch(() => undefined);
+            // Worker may be wedged (that is often why init timed out); bound the wait.
+            await Promise.race([
+                (async () => {
+                    await db.terminate().catch(() => undefined);
+                    await failedWorker?.terminate().catch(() => undefined);
+                })(),
+                new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+            ]);
             throw error;
         }
     }
@@ -362,27 +370,46 @@ export class DuckDBInstance {
      * Register a file buffer in DuckDB's virtual filesystem.
      */
     async registerFileBuffer(name: string, buffer: Uint8Array): Promise<void> {
-        await this.initialize();
-        if (!this._db) {
-            throw new Error('DuckDB not initialized');
-        }
-        await this._runWorkerOperation(
-            this._db.registerFileBuffer(name, buffer),
-            'register a file with DuckDB-WASM',
+        // Route through the same serialization chain as queries so a VFS
+        // registration cannot race an in-flight query / concurrent import.
+        const op = this._runningQuery.then(async () => {
+            await this.initialize();
+            if (!this._db) {
+                throw new Error('DuckDB not initialized');
+            }
+            await this._runWorkerOperation(
+                this._db.registerFileBuffer(name, buffer),
+                'register a file with DuckDB-WASM',
+            );
+        });
+        this._runningQuery = op.then(
+            () => undefined,
+            () => undefined,
         );
+        return op;
     }
 
     /**
      * Drop a registered file buffer.
      */
     async dropFile(name: string): Promise<void> {
-        if (this._db) {
-            try {
-                await this._runWorkerOperation(this._db.dropFile(name), 'drop a DuckDB-WASM file');
-            } catch {
-                // Ignore errors when dropping files that may not exist
+        const op = this._runningQuery.then(async () => {
+            if (this._db) {
+                try {
+                    await this._runWorkerOperation(
+                        this._db.dropFile(name),
+                        'drop a DuckDB-WASM file',
+                    );
+                } catch {
+                    // Ignore errors when dropping files that may not exist
+                }
             }
-        }
+        });
+        this._runningQuery = op.then(
+            () => undefined,
+            () => undefined,
+        );
+        return op;
     }
 
     /**

@@ -1,6 +1,6 @@
 import { getErrorMessage } from '../../shared/errors';
 import { createHash, randomUUID } from 'crypto';
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'fs/promises';
+import { mkdir, open, readFile, readdir, rename, rm, writeFile } from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
@@ -94,6 +94,13 @@ export class ExecutionHistoryFileStore {
         const files = await readdir(directory, { withFileTypes: true });
         await Promise.all(
             files
+                .filter((e) => e.isFile() && e.name.endsWith('.tmp'))
+                .map((e) =>
+                    rm(path.join(directory, e.name), { force: true }).catch(() => undefined),
+                ),
+        );
+        await Promise.all(
+            files
                 .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
                 .map(async (entry) => {
                     const file = path.join(directory, entry.name);
@@ -142,7 +149,27 @@ export class ExecutionHistoryFileStore {
         const temporary = `${target}.${randomUUID()}.tmp`;
         try {
             await writeFile(temporary, contents, 'utf8');
+            try {
+                const handle = await open(temporary, 'r');
+                try {
+                    await handle.sync();
+                } finally {
+                    await handle.close();
+                }
+            } catch {
+                /* fsync unsupported */
+            }
             await rename(temporary, target);
+            try {
+                const dirHandle = await open(path.dirname(target), 'r');
+                try {
+                    await dirHandle.sync();
+                } finally {
+                    await dirHandle.close();
+                }
+            } catch {
+                /* directory fsync unsupported (e.g. Windows) */
+            }
         } finally {
             await rm(temporary, { force: true }).catch(() => undefined);
         }

@@ -16,6 +16,11 @@ suite('[Unit] viewer URL policy', () => {
         assert.strictEqual(shouldOpenUrlInViewer('http://192.168.1.20/app', true), false);
     });
 
+    test('does not embed unparseable or relative URLs', () => {
+        assert.strictEqual(shouldOpenUrlInViewer('not a url', true), false);
+        assert.strictEqual(shouldOpenUrlInViewer('/relative/path', true), false);
+    });
+
     test('honors the localhost setting without blocking local HTML files', () => {
         assert.strictEqual(shouldOpenUrlInViewer('http://localhost:8787', false), false);
         assert.strictEqual(shouldOpenUrlInViewer('file:///tmp/report.html', false), false);

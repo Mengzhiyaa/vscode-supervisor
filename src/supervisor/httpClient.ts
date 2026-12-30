@@ -240,7 +240,7 @@ function parseRequestTarget(url: string, config: RawAxiosRequestConfig): ParsedR
             client: parsedUrl.protocol === 'https:' ? https : http,
             options: {
                 socketPath: config.socketPath,
-                path: `${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}`,
+                path: `${parsedUrl.pathname}${parsedUrl.search}`,
             },
         };
     }
@@ -251,7 +251,7 @@ function parseRequestTarget(url: string, config: RawAxiosRequestConfig): ParsedR
         options: {
             host: parsedUrl.hostname,
             port: parsedUrl.port ? Number(parsedUrl.port) : undefined,
-            path: `${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}`,
+            path: `${parsedUrl.pathname}${parsedUrl.search}`,
         },
     };
 }

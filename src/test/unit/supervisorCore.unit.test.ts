@@ -206,6 +206,27 @@ suite('[Unit] supervisor core backports', () => {
         }
     });
 
+    test('recreates a deleted lease file instead of erroring forever', () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'supervisor-lease-test-'));
+        const leasePath = path.join(directory, 'lease.json');
+        const errors: unknown[] = [];
+        const lease = new SupervisorProcessLease(
+            leasePath,
+            () => false,
+            (e) => errors.push(e),
+        );
+        try {
+            fs.rmSync(leasePath);
+            lease.renew();
+            lease.renew();
+            assert.ok(fs.existsSync(leasePath), 'lease file recreated');
+            assert.deepStrictEqual(errors, []);
+        } finally {
+            lease.dispose();
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
     test('quotes space-containing PowerShell Start-Process arguments', () => {
         assert.strictEqual(quotePowerShellArgument('--transport'), "'--transport'");
         assert.strictEqual(

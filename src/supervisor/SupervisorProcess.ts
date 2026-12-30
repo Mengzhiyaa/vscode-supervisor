@@ -37,10 +37,26 @@ export class SupervisorProcessLease implements vscode.Disposable {
         const temporaryPath = `${this.leasePath}.${process.pid}.tmp`;
         try {
             if (this._claimed) {
-                const current = JSON.parse(fs.readFileSync(this.leasePath, 'utf8'));
+                let current: { ownerId?: unknown } | undefined;
+                try {
+                    current = JSON.parse(fs.readFileSync(this.leasePath, 'utf8')) as {
+                        ownerId?: unknown;
+                    };
+                } catch (error) {
+                    const code = (error as NodeJS.ErrnoException).code;
+                    if (code !== 'ENOENT') {
+                        // Unreadable/corrupt lease: do not clobber a possible
+                        // replacement owner's file; surface and retry next tick.
+                        throw error;
+                    }
+                    // Lease file was deleted externally. We still own the
+                    // server in-memory; fall through and recreate the file
+                    // instead of erroring every renewal until expiry kills it.
+                    current = undefined;
+                }
                 // A replacement host has claimed this server. The old host
                 // must not overwrite its lease during delayed teardown.
-                if (current.ownerId !== this._ownerId) {
+                if (current && current.ownerId !== this._ownerId) {
                     clearInterval(this._timer);
                     this._disposed = true;
                     return;

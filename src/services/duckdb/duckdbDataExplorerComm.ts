@@ -44,6 +44,9 @@ export class DuckDBDataExplorerComm implements IDataExplorerComm {
     private readonly _disposables: vscode.Disposable[] = [];
     private readonly _profileEvaluator: ColumnProfileEvaluator;
     private _fileWatcher: vscode.FileSystemWatcher | undefined;
+    private _fileWatcherDisposables: vscode.Disposable[] = [];
+    private _reloadInFlight = false;
+    private _reloadPending = false;
     private _disposed = false;
 
     // Event emitters
@@ -217,7 +220,11 @@ export class DuckDBDataExplorerComm implements IDataExplorerComm {
         }
 
         // Dispose the table view (drops DuckDB resources)
-        this._tableView.dispose().catch(() => {});
+        this._fileWatcherDisposables.forEach((d) => d.dispose());
+        this._fileWatcherDisposables = [];
+        this._tableView.dispose().catch((error) => {
+            this._logChannel.warn(`[DuckDB] Table view dispose failed: ${getErrorMessage(error)}`);
+        });
 
         for (const d of this._disposables) {
             d.dispose();
@@ -226,6 +233,32 @@ export class DuckDBDataExplorerComm implements IDataExplorerComm {
     }
 
     // --- Private ---
+
+    private async _reloadFromWatcher(uri: vscode.Uri): Promise<void> {
+        this._reloadInFlight = true;
+        try {
+            do {
+                this._reloadPending = false;
+                if (this._disposed) {return;}
+                this._logChannel.info(`[DuckDB] File changed: ${uri.toString()}`);
+                try {
+                    await this._tableView.onFileUpdated();
+                    if (this._disposed) {return;}
+                    this._onDidSchemaUpdate.fire({});
+                    this._onDidDataUpdate.fire({});
+                } catch (error) {
+                    if (error instanceof vscode.CancellationError) {
+                        continue;
+                    }
+                    this._logChannel.error(
+                        `[DuckDB] File reload failed: ${getErrorMessage(error)}`,
+                    );
+                }
+            } while (this._reloadPending && !this._disposed);
+        } finally {
+            this._reloadInFlight = false;
+        }
+    }
 
     private _setupFileWatcher(): void {
         const uri = this._tableView.uri;
@@ -243,28 +276,24 @@ export class DuckDBDataExplorerComm implements IDataExplorerComm {
 
             this._fileWatcher = vscode.workspace.createFileSystemWatcher(pattern);
 
-            this._fileWatcher.onDidChange(async () => {
-                this._logChannel.info(`[DuckDB] File changed: ${uri.toString()}`);
-                try {
-                    // Use onFileUpdated() to re-import AND reapply existing filters
-                    // (aligned with positron's file change handling)
-                    await this._tableView.onFileUpdated();
-                    this._onDidSchemaUpdate.fire({});
-                    this._onDidDataUpdate.fire({});
-                } catch (error) {
-                    if (error instanceof vscode.CancellationError) {
+            this._fileWatcherDisposables.push(
+                this._fileWatcher.onDidChange(() => {
+                    // Coalesce bursts (atomic saves fire several events): at
+                    // most one reload in flight, plus at most one follow-up.
+                    if (this._disposed || this._reloadInFlight) {
+                        this._reloadPending = true;
                         return;
                     }
-                    this._logChannel.error(
-                        `[DuckDB] File reload failed: ${getErrorMessage(error)}`,
-                    );
-                }
-            });
+                    void this._reloadFromWatcher(uri);
+                }),
+            );
 
-            this._fileWatcher.onDidDelete(() => {
-                this._logChannel.info(`[DuckDB] File deleted: ${uri.toString()}`);
-                this.dispose();
-            });
+            this._fileWatcherDisposables.push(
+                this._fileWatcher.onDidDelete(() => {
+                    this._logChannel.info(`[DuckDB] File deleted: ${uri.toString()}`);
+                    this.dispose();
+                }),
+            );
         } catch (error) {
             this._logChannel.warn(`[DuckDB] File watcher setup failed: ${getErrorMessage(error)}`);
         }

@@ -1,6 +1,12 @@
 import * as assert from 'assert';
 import * as duckdb from '@duckdb/duckdb-wasm/blocking';
-import { buildWhereClause, escapeValue } from '../../services/duckdb/sqlBuilder';
+import {
+    assertSafeRowInt,
+    buildWhereClause,
+    escapeValue,
+    sqlLimitOffset,
+    validatedComparisonOp,
+} from '../../services/duckdb/sqlBuilder';
 import { RowFilterType, TextSearchType, type RowFilter } from '../../shared/dataExplorer';
 
 suite('[Unit] DuckDB literal text filters', () => {
@@ -86,4 +92,44 @@ suite('[Unit] DuckDB literal text filters', () => {
             }
         }
     }
+});
+
+suite('[Unit] DuckDB SQL guards', () => {
+    test('accepts only whitelisted comparison operators', () => {
+        assert.strictEqual(validatedComparisonOp('='), '=');
+        assert.strictEqual(validatedComparisonOp('>='), '>=');
+        assert.throws(
+            () => validatedComparisonOp('= 1 OR 1=1 --'),
+            /Unsupported filter comparison operator/,
+        );
+        assert.throws(
+            () => validatedComparisonOp('LIKE'),
+            /Unsupported filter comparison operator/,
+        );
+    });
+
+    test('buildWhereClause rejects a malicious comparison operator', () => {
+        const filter = {
+            filter_type: RowFilterType.Compare,
+            column_schema: { column_name: 'value' },
+            params: { op: '= 1; DROP TABLE t; --', value: 'x' },
+        } as unknown as RowFilter;
+        assert.throws(() => buildWhereClause([filter]), /Unsupported filter comparison operator/);
+    });
+
+    test('assertSafeRowInt rejects negative, fractional and unsafe values', () => {
+        assert.strictEqual(assertSafeRowInt(0, 'OFFSET'), 0);
+        assert.strictEqual(assertSafeRowInt(42, 'LIMIT'), 42);
+        assert.throws(() => assertSafeRowInt(-1, 'LIMIT'), /Invalid LIMIT/);
+        assert.throws(() => assertSafeRowInt(1.5, 'LIMIT'), /Invalid LIMIT/);
+        assert.throws(
+            () => assertSafeRowInt(Number.MAX_SAFE_INTEGER + 1, 'LIMIT'),
+            /Invalid LIMIT/,
+        );
+    });
+
+    test('sqlLimitOffset renders validated integers', () => {
+        assert.strictEqual(sqlLimitOffset(10, 5), 'LIMIT 10 OFFSET 5');
+        assert.throws(() => sqlLimitOffset(10, -5), /Invalid OFFSET/);
+    });
 });

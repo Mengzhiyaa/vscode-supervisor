@@ -30,6 +30,8 @@ import {
     buildWhereClause,
     buildCountQuery,
     searchPredicate,
+    assertSafeRowInt,
+    sqlLimitOffset,
 } from './sqlBuilder';
 import {
     ColumnSchema,
@@ -759,11 +761,11 @@ export class DuckDBTableView {
                         this._fullSchema.map((col) => col.column_name.toLowerCase()),
                     );
                     let key = '__search_ordinal';
-                    while (names.has(key)) key += '_';
+                    while (names.has(key)) {key += '_';}
                     const ordinal = escapeIdentifier(key);
                     const candidates =
                         `SELECT ${order} AS ${ordinal}, * FROM ${relation}` +
-                        `${where} ORDER BY ${order} LIMIT ${rows}`;
+                        `${where} ORDER BY ${order} ${sqlLimitOffset(rows, 0).replace(' OFFSET 0', '')}`;
                     where = `\nWHERE ${order} IN (SELECT ${ordinal} FROM (${candidates}) AS candidates WHERE ${predicate})`;
                 }
             }
@@ -878,7 +880,7 @@ export class DuckDBTableView {
         }
         const query =
             `SELECT ${selectors.join(', ')} FROM ${await this._relation()}` +
-            `${this._whereClause}${this._sortClause} LIMIT ${numRows} OFFSET ${lowerLimit}`;
+            `${this._whereClause}${this._sortClause} ${sqlLimitOffset(numRows, lowerLimit)}`;
         const rows = await this._duckdb.query(query);
         const result: TableData = { columns: [] };
         for (let i = 0; i < columns.length; i++) {
@@ -1166,7 +1168,7 @@ export class DuckDBTableView {
                     return { data: '', format };
                 }
                 const selectors = selectorsFor([col]);
-                const query = `SELECT ${selectors} FROM ${tableName}${this._whereClause}${this._sortClause} LIMIT 1 OFFSET ${sel.row_index};`;
+                const query = `SELECT ${selectors} FROM ${tableName}${this._whereClause}${this._sortClause} ${sqlLimitOffset(1, sel.row_index)};`;
                 const result = await this._duckdb.query(query);
                 const row = result.get(0);
                 return {
@@ -1181,13 +1183,13 @@ export class DuckDBTableView {
                     sel.last_column_index + 1,
                 );
                 const selectors = selectorsFor(columns);
-                const query = `SELECT ${selectors} FROM ${tableName}${this._whereClause}${this._sortClause} LIMIT ${sel.last_row_index - sel.first_row_index + 1} OFFSET ${sel.first_row_index};`;
+                const query = `SELECT ${selectors} FROM ${tableName}${this._whereClause}${this._sortClause} ${sqlLimitOffset(sel.last_row_index - sel.first_row_index + 1, sel.first_row_index)};`;
                 return await runExport(query, columns);
             }
             case TableSelectionKind.RowRange: {
                 const sel = selection.selection as DataSelectionRange;
                 const selectors = selectorsFor(this._fullSchema);
-                const query = `SELECT ${selectors} FROM ${tableName}${this._whereClause}${this._sortClause} LIMIT ${sel.last_index - sel.first_index + 1} OFFSET ${sel.first_index};`;
+                const query = `SELECT ${selectors} FROM ${tableName}${this._whereClause}${this._sortClause} ${sqlLimitOffset(sel.last_index - sel.first_index + 1, sel.first_index)};`;
                 return await runExport(query, this._fullSchema);
             }
             case TableSelectionKind.ColumnRange: {
@@ -1252,6 +1254,7 @@ export class DuckDBTableView {
         const numbered =
             `SELECT *, ROW_NUMBER() OVER (${ordering}) - 1 AS ${index} ` +
             `FROM ${relation}${this._whereClause}`;
+        rowIndices.forEach((rowIdx) => assertSafeRowInt(rowIdx, 'row index'));
         const order = rowIndices.map((rowIdx, i) => `WHEN ${rowIdx} THEN ${i}`).join(' ');
         const inList = rowIndices.join(', ');
         return (
@@ -1283,7 +1286,7 @@ export class DuckDBTableView {
             const predicate = this._fullSchema
                 .map((column) => searchPredicate(column, search))
                 .join(' OR ');
-            result[1] = `FROM (SELECT * FROM "${escapedFilename}" ${columns} LIMIT ${this._searchRowsScanned}) AS candidates`;
+            result[1] = `FROM (SELECT * FROM "${escapedFilename}" ${columns} ${sqlLimitOffset(this._searchRowsScanned, 0).replace(' OFFSET 0', '')}) AS candidates`;
             result.push(`WHERE (${predicate})`);
         } else if (this._whereClause) {
             // Use the cached clause, clean up newlines

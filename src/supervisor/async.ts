@@ -82,9 +82,28 @@ export class Barrier {
  *
  * @returns The wrapped promise
  */
+export class TimeoutError extends Error {
+    readonly code = 'ERR_TIMEOUT' as const;
+    readonly timeoutMs: number;
+    constructor(message: string, timeoutMs: number) {
+        super(message);
+        this.name = 'TimeoutError';
+        this.timeoutMs = timeoutMs;
+    }
+}
+
+export function isTimeoutError(error: unknown): error is TimeoutError {
+    return error instanceof TimeoutError;
+}
+
 export function withTimeout<T>(promise: Promise<T>, timeout: number, message: string): Promise<T> {
-    return Promise.race([
-        promise,
-        new Promise<T>((_, reject) => setTimeout(() => reject(new Error(message)), timeout)),
-    ]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new TimeoutError(message, timeout)), timeout);
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+        if (timer !== undefined) {
+            clearTimeout(timer);
+        }
+    });
 }

@@ -32,7 +32,7 @@ import {
 import { JupyterMessage } from './jupyter/JupyterMessage';
 import { JupyterRequest } from './jupyter/JupyterRequest';
 import { KernelInfoReply, KernelInfoRequest } from './jupyter/KernelInfoRequest';
-import { Barrier, PromiseHandles, withTimeout } from './async';
+import { Barrier, PromiseHandles, isTimeoutError, withTimeout } from './async';
 import { ExecuteRequest, JupyterExecuteRequest } from './jupyter/ExecuteRequest';
 import { IsCompleteRequest, JupyterIsCompleteRequest } from './jupyter/IsCompleteRequest';
 import { CommInfoRequest } from './jupyter/CommInfoRequest';
@@ -1543,7 +1543,7 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
                 throw error;
             }
 
-            if (!(error instanceof Error) || error.message !== timeoutMessage) {
+            if (!isTimeoutError(error)) {
                 throw error;
             }
 
@@ -3096,6 +3096,38 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
     }
 
     /**
+     * Waits until a connected, open socket exists and captures it atomically
+     * (from the caller's perspective). If the barrier/socket is replaced
+     * while waiting (reconnect) or the captured socket is already closing,
+     * waits again on the new barrier. A rejected barrier (dispose/cancel)
+     * propagates. Test doubles may omit ws.readyState; those are accepted.
+     */
+    private async _waitForConnectedSocket(deadline?: Promise<never>): Promise<SocketSession> {
+        for (;;) {
+            const barrier = this._connected;
+            const connected = barrier.wait();
+            await (deadline ? Promise.race([connected, deadline]) : connected);
+            if (this._connected !== barrier) {
+                continue;
+            }
+            const socket = this._socket;
+            if (!socket) {
+                // Barrier open but socket not (yet) assigned: yield to avoid a busy loop.
+                await new Promise<void>((resolve) => setTimeout(resolve, 0));
+                continue;
+            }
+            const readyState: number | undefined = (socket.ws as { readyState?: number })
+                .readyState;
+            // ws.OPEN === 1. Undefined (mocks) is treated as open.
+            if (readyState === undefined || readyState === 1) {
+                return socket;
+            }
+            // Socket is closing/closed; wait for the next connect cycle.
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
+    }
+
+    /**
      * Sends an RPC request to the kernel and waits for a response.
      *
      * @param request The request to send
@@ -3123,10 +3155,9 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
             // One deadline covers both reconnecting and receiving the reply.
             // Await the barrier separately so a timeout cannot send a stale
             // shutdown request when the connection eventually comes back.
-            const connected = this._connected.wait();
-            await (timeout ? Promise.race([connected, timeout]) : connected);
+            const socket = await this._waitForConnectedSocket(timeout);
             this._pendingRequests.set(request.msgId, request);
-            const reply = request.sendRpc(this._socket!);
+            const reply = request.sendRpc(socket);
             return await (timeout ? Promise.race([reply, timeout]) : reply);
         } finally {
             if (timer !== undefined) {
@@ -3142,11 +3173,11 @@ export class KallichoreSession implements JupyterLanguageRuntimeSession {
      * @param command The command to send
      */
     async sendCommand<T>(command: JupyterCommand<T>): Promise<void> {
-        // Ensure we're connected before sending the command
-        await this._connected.wait();
-
-        // Send the command over the websocket
-        return command.sendCommand(this._socket!);
+        // Ensure we're connected before sending the command. Capture the
+        // socket so a concurrent dispose/reconnect cannot swap it between
+        // the wait and the send (TOCTOU on this._socket).
+        const socket = await this._waitForConnectedSocket();
+        return command.sendCommand(socket);
     }
 
     /**

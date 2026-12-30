@@ -17,6 +17,8 @@ export function shouldOpenUrlInViewer(value: string, openLocalhostUrls: boolean)
             isLocalhostUrl(value)
         );
     } catch {
-        return true;
+        // Unparseable/relative URLs have no http(s) origin to embed; do not
+        // claim they belong in the Viewer (callers guard by scheme anyway).
+        return false;
     }
 }
