@@ -29,6 +29,9 @@ jobs:
       - name: Test binary installer
         run: npm run test:binaries
 
+      - name: Install Kallichore binary
+        run: npm run install:binaries -- --retry 3
+
       - name: Test Monaco import contracts
         run: npm run test:monaco-contracts
 

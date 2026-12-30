@@ -49,6 +49,9 @@ jobs:
       - name: Test binary installer
         run: npm run test:binaries
 
+      - name: Install Kallichore binary
+        run: npm run install:binaries -- --retry 3
+
       - name: Test Data Explorer localization verifier
         run: npm run test:data-explorer-localization
 
