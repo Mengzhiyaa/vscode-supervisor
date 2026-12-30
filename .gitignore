@@ -14,3 +14,7 @@ docs/*
 !docs/agent-instructions-audit.md
 # Added by code-review-graph
 .code-review-graph/
+
+# Downloaded Kallichore binary (fetched by scripts/install-binaries.mjs / binaryManager); keep its LICENSE.txt tracked
+resources/kallichore/kcserver
+resources/kallichore/kcserver.exe
